@@ -1,6 +1,6 @@
 //! l0fuzz [trials per encoding, default 20] [sequences, default 20000] [packages...]
 //!
-//! L0 differential test (ENGINE-DESIGN.md 5.2): instruction encodings swept from the corpus
+//! L0 differential test (docs/engine.md): instruction encodings swept from the corpus
 //! images (linear decode of each XIP image), each placed alone in RAM (a block of one op: an
 //! instruction without a micro-op follows it) and run from random register / flag / memory
 //! states by upstream's interpreter (`Cpu::run_fast`, JIT off) and by the engine (precise mode),

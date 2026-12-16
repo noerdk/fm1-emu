@@ -146,7 +146,7 @@ fn run_machine(eng: &mut Engine, eng1: &mut Option<Box<Engine>>, halt: &mut Opti
 }
 
 /// (M2) How far (guest cycles) core 1's worker may fall behind core 0 when it runs on its own
-/// thread: 16,384 = 68 µs at 240 MHz (ENGINE-DESIGN.md 3.4's Q, 24,000, measured: Melodee 1.6.1
+/// thread: 16,384 = 68 µs at 240 MHz (docs/engine.md, measured: Melodee 1.6.1
 /// misses audio refills from 65,536 on, none at 32,768 and below; the hle1 core's default is 131,072).
 pub const CORE1_LAG: u64 = 16_384;
 

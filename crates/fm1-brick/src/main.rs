@@ -983,7 +983,7 @@ mod eng {
         static LAST: RefCell<(fm1_eng::engine::Stats, u64, u64, u64)> = RefCell::new(Default::default());
     }
 
-    /// (M2) The new engine for every firmware (ENGINE-DESIGN.md 12: all 11 of the corpus passed on
+    /// (M2) The new engine for every firmware (docs/engine.md: all 11 of the corpus passed on
     /// it), unless FM1_ENGINE=upstream (or 0).
     pub fn choose(_sha: &str) -> bool {
         default_on()
@@ -3557,7 +3557,7 @@ fn os_tune(tid: i32, cpu: Option<usize>, nice: i32, rt: Option<i32>, reset: bool
 /// (deep8) FM1_SDL_CPUS=<a,b,...>: keep this thread, and every thread SDL and the audio client
 /// start from it later, on these CPUs; `auto`: every CPU but the emulator thread's and the core 1
 /// worker's (FM1_EMU_CPU, FM1_CORE1_CPU). Default off: on the Brick those threads ran on CPUs 0 and
-/// 1 anyway and it measured no gain (DEEP-ANALYSIS.md section 12). FM1_PIN=0 turns it off too.
+/// 1 anyway and it measured no gain (docs/changes-from-upstream.md). FM1_PIN=0 turns it off too.
 fn keep_off_emulator_cpus() {
     if std::env::var("FM1_PIN").is_ok_and(|v| v == "0") {
         return;
@@ -4785,7 +4785,7 @@ impl Controls {
     /// Once a pass of the SDL thread's loop: the overlay's time, the sticks, a held button that
     /// turns or moves repeats from 320 ms on. The emulator turns an encoder a click in 8 ms (four
     /// quadrature states 2 ms apart) and keeps the clicks it has not turned yet, so it loses none;
-    /// what a firmware makes of them is its own matter, and sets the rates (DEEP-ANALYSIS.md
+    /// what a firmware makes of them is its own matter, and sets the rates (docs/changes-from-upstream.md
     /// section 16):
     /// - PRESETS: a click every 120 ms, no faster (`presets_repeat_ms` in a `.controls` file).
     ///   Baud Girl loads a preset per click and counted every click down to 80 ms apart, 28 of 30
@@ -5716,7 +5716,7 @@ fn run_live(
     eprintln!("Opening audio via {}", audio.current_audio_driver());
     // FM1_AUDIO_SAMPLES: the device buffer in frames (default 1024, PipeWire's quantum here: at
     // 512 the audio path's wakeups cost the emulator thread 3-4% on the Brick, section 6 of
-    // DEEP-ANALYSIS.md; 512 is ~12 ms less latency)
+    // docs/changes-from-upstream.md; 512 is ~12 ms less latency)
     let frames = std::env::var("FM1_AUDIO_SAMPLES").ok().and_then(|v| v.parse::<u16>().ok()).filter(|&n| (64..=8192).contains(&n)).unwrap_or(1024);
     // SAFETY: SDL's audio subsystem is up (`audio`); a queue-mode device (no callback), paused
     // until the emulator thread has queued its lead
@@ -6021,7 +6021,7 @@ fn run_live(
 
 /// (deep10) Where the emulator thread's wall time goes, per report window, for the log: a session
 /// played by hand has had windows below real time with the thread only 88-89% "busy", which no
-/// scripted run showed (DEEP-ANALYSIS.md section 14). The loop marks the end of each part of a
+/// scripted run showed (docs/changes-from-upstream.md). The loop marks the end of each part of a
 /// pass (`mark`); the thread's CPU time is read once per run of the machine (`pass_end`), so time
 /// the thread was not on a CPU is known per pass and put on the part that took longest. Per
 /// window: the scheduler's own figures for this thread and the core 1 worker (/proc, Linux), every
@@ -8415,7 +8415,7 @@ mod midi {
     }
 }
 
-/// (deep12) Warm lists (DEEP-ANALYSIS.md section 17): what a firmware's session built and compiled,
+/// (deep12) Warm lists (docs/changes-from-upstream.md): what a firmware's session built and compiled,
 /// kept in `saves/<package sha256>.warm` and built and compiled ahead the next time it boots behind
 /// the picker (once ready, before the park). The core makes the list and applies it
 /// (`fm1_core::warm`, `Machine::warm_record`, `warm_take`, `warm_apply`); here it is read at load,

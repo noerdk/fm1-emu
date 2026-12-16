@@ -42,7 +42,7 @@ fn lag_short() -> u64 {
     })
 }
 
-/// (M2, ENGINE-DESIGN.md 12) The default of `lag_short` when FM1_PAR_LAG_SHORT is not set, for a
+/// (M2, docs/engine.md) The default of `lag_short` when FM1_PAR_LAG_SHORT is not set, for a
 /// front end to choose (0: `LAG_SHORT_SLICES`). The new engine sets a tighter bound: with core 0
 /// as fast as it runs there, core 1's worker falls up to the whole lag behind in guest time, and
 /// Melodee 1.6.1 (FreeRTOS SMP) then misses audio refills (Mac, played notes, 8 s: 131072 → 237,
@@ -118,7 +118,7 @@ const JOB: u32 = 1;
 const DONE: u32 = 2;
 const EXIT: u32 = 3;
 
-/// (M2b, ENGINE-DESIGN.md 13) A front end's own executor for core 1 on the worker (the new
+/// (M2b, docs/engine.md) A front end's own executor for core 1 on the worker (the new
 /// engine): `run(ctx, cpu, bus, budget)` as `Cpu::run_fast` (instructions run, a tick due). With
 /// one, the worker runs `run_job_eng`: the same jobs, probes, interrupts and spin holds, core 1's
 /// code on the runner.
@@ -934,7 +934,7 @@ fn run_job(shared: &Shared, job: Job) -> Result<u64, String> {
     Ok(budget - left)
 }
 
-/// (M2b, ENGINE-DESIGN.md 13) FM1_ENG_C1_CHUNK: the ticks a busy call of the runner may run
+/// (M2b, docs/engine.md) FM1_ENG_C1_CHUNK: the ticks a busy call of the runner may run
 /// before the job looks again (default 2048; core 1's interrupts do not wait for it: the runner
 /// leaves at its next checkpoint when one is pending and core 1 takes interrupts).
 fn eng_chunk() -> u64 {

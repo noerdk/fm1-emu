@@ -1725,7 +1725,7 @@ extern "C" fn h_window<H: Host>(cp: *mut Ctx, krem: u64, kind: u64) -> Ret2 {
     // rti's jump, `pend_event`) fires even when the op ends its block. With the budget left at
     // exactly 0 there it did not, and the interrupt waited for the next loop edge or call: Baud
     // Girl's RTOS yield, raised by an ISR and due at its rti, was taken only after the task's
-    // next critical section, and the audio render ran a half late (ENGINE-DESIGN.md 14).
+    // next critical section, and the audio render ran a half late (docs/engine.md).
     if !e.precise && !trans::dbg_sw(9) && c.pend != 0 && soc.deliverable(cpu) && c.r > i {
         c.budget -= c.r - i;
         c.r = i;

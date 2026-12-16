@@ -31,7 +31,7 @@ pub struct Refill {
     pub starved: u64,
     /// (M2c) of `starved`, those counted by the alternating rule on a sounding half within
     /// `QUIET` peak to peak: a tail some 70 dB down flickering across `FLAT` half by half (the
-    /// stock firmware's false positives, DEEP-ANALYSIS.md 20.4), told apart for the reports
+    /// stock firmware's false positives, docs/changes-from-upstream.md), told apart for the reports
     pub starved_quiet: u64,
     /// the half `Soc::advance` reads, kept so that a half allocates nothing
     pub buf: Vec<u32>,

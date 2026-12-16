@@ -1,4 +1,4 @@
-//! Guest memory as one host mapping (ENGINE-DESIGN.md 3.1), and the code-word flags.
+//! Guest memory as one host mapping (docs/engine.md), and the code-word flags.
 //!
 //! - `G`: a 4 GiB reservation, PROT_NONE. Guest address a is host G + a.
 //! - RAM (and SRAM2 and the overlay RAM) are one memory for the Soc, core 1 and translated code.

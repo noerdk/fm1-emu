@@ -1,4 +1,4 @@
-// deep5 C (DEEP-ANALYSIS section 9): run a firmware with an optional save and an input script
+// deep5 C (docs/changes-from-upstream.md): run a firmware with an optional save and an input script
 // (fm1_soc::script syntax) and keep the audio from FROM_MS to TO_MS, for listening and note-onset
 // comparisons. Usage: d5-listen FIRMWARE SAVE|- SCRIPT FROM_MS TO_MS OUT_DIR. Writes
 // audio.pcm, lcd.rgb565 (at the end), flash.bin and state.txt (missed refills, key-scan

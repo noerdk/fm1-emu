@@ -1,4 +1,4 @@
-// deep13 (DEEP-ANALYSIS.md section 20): one firmware's cost per guest second, for the corpus.
+// deep13 (docs/changes-from-upstream.md): one firmware's cost per guest second, for the corpus.
 // corpus-prof <package> [flash save]. Input: FM1_PLAY-like played notes (a note every 250 ms from
 // 1 s, held 120 ms, 12 keys) unless FM1_INPUT=held (3 held notes) or none. FM1_MHZ (default 240),
 // FM1_BENCH_MS (guest ms, default 20000), FM1_STEADY_S (first steady second, default 5).

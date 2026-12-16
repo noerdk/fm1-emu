@@ -1,4 +1,4 @@
-//! Diagnostics for the key-scan period's cost (deep5, section 9 of DEEP-ANALYSIS.md).
+//! Diagnostics for the key-scan period's cost (deep5, docs/changes-from-upstream.md).
 //!
 //! `--cfg fm1_state`: core 0's phase in a global (`PHASE`), for a sampling profiler to read.
 //! `--cfg fm1_count`: per-thread event counters, split by that phase (implies the phase).

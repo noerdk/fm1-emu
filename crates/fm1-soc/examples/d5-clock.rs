@@ -1,4 +1,4 @@
-// deep5 D (DEEP-ANALYSIS section 9): per guest second, core 0 and core 1 instructions, core 0's
+// deep5 D (docs/changes-from-upstream.md): per guest second, core 0 and core 1 instructions, core 0's
 // idle-skipped cycles, key-scan periods and missed refills, at FM1_MHZ (default 240). Held notes
 // from 0.8 s as brick-save-test's FM1_TEST_KEYS. Build with RUSTFLAGS="--cfg fm1_count" (the
 // counters). Threaded with FM1_THREADED_CORE1=1. FM1_BENCH_MS:

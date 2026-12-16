@@ -1,4 +1,4 @@
-// deep14 (DEEP-ANALYSIS.md section 21): how much of the code a firmware runs a static translator
+// deep14 (docs/changes-from-upstream.md): how much of the code a firmware runs a static translator
 // could find. static-reach <package>: runs it unthreaded under played notes for FM1_BENCH_MS guest
 // ms (default 20000), takes every block both cores built (`Cpu::block_ranges`; the JIT compiles
 // from these), then walks the XIP image by recursive descent from the entry: (A) direct branches

@@ -21,54 +21,21 @@ export FM1_KNULLI_LAYOUT=1
 # The engine (crates/fm1-eng) runs every firmware by default; FM1_ENGINE=upstream (or 0) runs
 # upstream's emulator instead. Both run every firmware with the same settings.
 export FM1_THREADED_CORE1="${FM1_THREADED_CORE1:-1}"
-# Experiments (deep-analysis), untested on the Brick:
-# - the emulator thread and the core 1 worker each on a core of their own, at nice -10
-#   (FM1_PIN=0 turns this off; FM1_NICE=<n> changes the nice value; FM1_RT=<1..99> uses SCHED_FIFO)
+# Every setting below can be overridden from the environment; all of them, and the ones left at
+# the binary's defaults, are described in docs/configuration.md.
+# The emulator thread and the core 1 worker each on a CPU of their own (FM1_PIN=0: off;
+# FM1_NICE=<n>: the nice value; FM1_RT=<1..99>: SCHED_FIFO).
 export FM1_EMU_CPU="${FM1_EMU_CPU:-2}"
 export FM1_CORE1_CPU="${FM1_CORE1_CPU:-3}"
-# - deep6 (DEEP-ANALYSIS.md section 10), all left at their defaults here: FM1_BOOT_AHEAD=1
-#   runs a boot unpaced and muted until the emulator keeps ahead of real time (default off);
-#   FM1_AUDIO_LEAD_MS sets the audio kept ahead (default 40). The port logs a "Switches:" line
-#   with what took effect.
-# - deep8 (section 12), defaults in the binary: the audio lead grows by 5 ms each time the
-#   device's queue runs empty, up to FM1_AUDIO_LEAD_MAX_MS (default 80; 40 keeps it fixed), and
-#   shrinks again after 5 s without; FM1_SDL_SLEEP_US (default 4000) is the SDL thread's poll
-#   interval; FM1_FPS (default 30) the most LCD frames a second; FM1_SDL_CPUS=auto keeps SDL's and
-#   the audio client's threads off the emulator's CPUs (default off: no gain measured).
-#   Core: FM1_JIT_REP=0 turns off the exact deep8 change to rep loops; FM1_CORE1_THROUGH=1 turns on
-#   the core 1 worker's longer stretches (exact; off by default).
-# - preboot (section 13): while the picker is shown, the firmwares (at most two) boot behind it,
-#   muted, undrawn and without input, the one chosen last on the emulator's CPUs and the other on
-#   the two CPUs left at nice FM1_PREBOOT_NICE (default 10). Each parks once its boot is over and
-#   it has kept ahead of real time for two steady guest seconds (its threads then use no CPU);
-#   the chosen one resumes with a warm JIT, the other is dropped unsaved. Chosen before that, the
-#   boot goes on in view, muted until the firmware's boot is over. FM1_PREBOOT=seq boots them one
-#   after the other, FM1_PREBOOT=0 boots a firmware when it is chosen, as before. The last choice
-#   is remembered in fm1/fm1.last.
+# Preboot: while the picker is shown, the last firmware chosen (and one more) boots behind it,
+# muted and undrawn, and parks when ready, so it plays at once when chosen (FM1_PREBOOT=seq: one
+# after the other; 0: boot a firmware only when it is chosen).
 export FM1_PREBOOT="${FM1_PREBOOT:-1}"
-#   FM1_PREBOOT_WARM=<n> (default 0: off) also plays n muted notes to each firmware once it is
-#   ready and waits for them to die away, so that a played note's code is compiled too: one
-#   firmware's first 5 s after a choice then ran at 0.98x instead of 0.90x under played notes. Off because
-#   the firmware has then heard keys nobody pressed: nothing is saved, but on the Brick one
-#   firmware's screen was not the picture it had before the notes.
+# FM1_PREBOOT_WARM=<n> also plays n muted notes to each prebooted firmware (off: the firmware
+# would then have heard keys nobody pressed).
 export FM1_PREBOOT_WARM="${FM1_PREBOOT_WARM:-0}"
-# - deep10 (section 14): every 5 s the log says where the emulator thread's time went ("Thread
-#   time", "Core 1", "CPUs busy", "New code", "Audio queue", "Longest": DEEP-ANALYSIS.md section
-#   14.2 reads them). FM1_DIAG=0 leaves those lines out. Core: FM1_ISA_SCAN=1 decodes new guest
-#   code as before deep10 (slower, same result); FM1_PAR_SPIN=1 makes the emulator thread spin
-#   instead of yielding while it waits for core 1 (no gain measured; default off).
-# - controls and menu (section 16, port/CONTROLS.md): the controller has layers (hold L2: the
-#   panel's 14 buttons; hold R2: the knobs; both: where the four notes sit; MENU, or START
-#   with both held: help).
-#   FM1_CONTROLS=classic gives the mapping before that. The picker has two tabs, LOCAL (this
-#   folder's firmware/) and HUB (The Firmware Hub's list, https://thefirmwarehub.com, kept in
-#   fm1/hub/ and read from the hub at most once a day; packages come from their makers' GitHub
-#   releases with curl and are installed only if their sha256 is the list's). FM1_HUB_NET=0: no
-#   network use at all. fm1/fm1.runs remembers how each firmware ran here. A firmware that has
-#   drawn nothing and played nothing FM1_WATCHDOG_SECS (default 20; 0: off) after its start is
-#   ended and marked "does not run". A USB MIDI keyboard plays the panel's keys (FM1_MIDI=midi:
-#   the firmware's MIDI IN instead; FM1_MIDI=0: off).
-# - warm lists (sections 17, 19): saves/<sha256>.warm, what a firmware's sessions compiled, made ahead behind the picker; FM1_WARM=0: off.
+# Controls, the picker (LOCAL and HUB tabs, The Firmware Hub client), the watchdog and MIDI:
+# docs/controls.md, docs/hub.md and docs/configuration.md.
 printf 'FM-1 SDL video backend: %s\n' "$SDL_VIDEODRIVER"
 # While FM-1 runs, let the CPU reach its top frequency (KNULLI caps it at 1.608 of 1.8 GHz;
 # SHRUB measured 8% faster). Put back as it was on the way out. FM1_CPU_MAX=0 leaves it alone.

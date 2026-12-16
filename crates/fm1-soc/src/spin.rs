@@ -1,4 +1,4 @@
-//! (deep13, DEEP-ANALYSIS.md section 20) Core 1 spinning with nothing to do, for any firmware.
+//! (deep13, docs/changes-from-upstream.md) Core 1 spinning with nothing to do, for any firmware.
 //!
 //! **FM1_C1_SPIN=1 (default off; inexact).** Core 1 waiting for a job often does not poll in a
 //! round that comes back to the state it began in (which `run_cpu1`'s probes find and stop at,
@@ -24,7 +24,7 @@ use fm1_core::{Bus, Cpu, PlainState};
 pub fn on() -> bool {
     static V: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| match std::env::var("FM1_C1_SPIN") {
         Ok(v) => v == "1",
-        // (hle1) with the HLE model unless FM1_HLE_C1SPIN=0 (DEEP-ANALYSIS.md 22)
+        // (hle1) with the HLE model unless FM1_HLE_C1SPIN=0 (docs/changes-from-upstream.md)
         Err(_) => crate::hle::c1spin(),
     });
     *V

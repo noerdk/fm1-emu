@@ -3,7 +3,7 @@
 
 use crate::asm::R;
 
-/// Guest r0..r15 → host registers (ENGINE-DESIGN.md 3.2): r0–r9 in callee-saved x19–x28 (they
+/// Guest r0..r15 → host registers (docs/engine.md): r0–r9 in callee-saved x19–x28 (they
 /// survive calls into Rust), r10–r15 in x9–x14.
 pub const GR: [R; 16] = [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 9, 10, 11, 12, 13, 14];
 pub const RETS: R = 15;

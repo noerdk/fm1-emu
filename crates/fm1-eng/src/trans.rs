@@ -1,5 +1,5 @@
 //! The translator: one upstream block (`Cpu::block_at`'s micro-ops) to AArch64 code
-//! (ENGINE-DESIGN.md 3.2). The block's prefix up to the first op that needs upstream's careful
+//! (docs/engine.md). The block's prefix up to the first op that needs upstream's careful
 //! path (a pair head not glued, a predicated block, a swapped pair, a flag producer whose flags
 //! are read later) is translated; the dispatcher runs that op through upstream's interpreter.
 //!
@@ -2463,7 +2463,7 @@ impl<'a> Tr<'a> {
                     // due by now is taken before the critical section, as upstream takes it at its
                     // cycle (left to the next checkpoint, it waited for the section's end). With
                     // `h_window`'s rti fix it brings Baud Girl's and stock's 300 s soaks to
-                    // upstream's missed refills (ENGINE-DESIGN.md 14). ENG_PF bit 5 turns it off.
+                    // upstream's missed refills (docs/engine.md). ENG_PF bit 5 turns it off.
                     // (the budget as of this instruction, not the block's end: x5 + the
                     // instructions from here on. Tested at the end, an entry re-budgeted to one
                     // instruction at a cli never ran it: the event stub, again and again)
@@ -2480,7 +2480,7 @@ impl<'a> Tr<'a> {
                 CL_OTHER
             }
             // sti: precise mode keeps upstream's interrupt window (the escape); perf mode sets the
-            // enable and leaves a pending interrupt to the next checkpoint (ENGINE-DESIGN.md 10)
+            // enable and leaves a pending interrupt to the next checkpoint (docs/engine.md)
             Fast::SetIe { on: true } if self.precise || dbg_sw(1) => self.escape(f),
             Fast::SetIe { on: true } => {
                 self.a.ldr_x(S0, CTX, 232);
