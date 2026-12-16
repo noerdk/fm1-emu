@@ -7,3 +7,7 @@ license.workspace = true
 
 [dependencies]
 fm1-core = { path = "../fm1-core" }
+
+[dev-dependencies]
+# (deep14: harness/static-reach.rs decodes the image itself)
+fm1-isa = { path = "../fm1-isa" }

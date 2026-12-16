@@ -667,6 +667,7 @@ name = "fm1-soc"
 version = "0.6.0"
 dependencies = [
  "fm1-core",
+ "fm1-isa",
 ]
 
 [[package]]
