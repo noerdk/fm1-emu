@@ -1,0 +1,14 @@
+#!/bin/sh
+# zig-link for an instrumented (-Cprofile-generate) build (ZL=zig-link-gen build.sh ...): zig cc
+# takes "-u sym" only as -Wl,-u,sym.
+u=0
+for arg do
+    shift
+    if [ $u = 1 ]; then set -- "$@" "-Wl,-u,$arg"; u=0; continue; fi
+    case "$arg" in
+        -Wl,--fix-cortex-a53-843419) ;;
+        -u) u=1 ;;
+        *) set -- "$@" "$arg" ;;
+    esac
+done
+exec zig cc -target aarch64-linux-gnu.2.34 -Wl,--allow-shlib-undefined "$@"

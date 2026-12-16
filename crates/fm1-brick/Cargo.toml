@@ -1,0 +1,24 @@
+[package]
+name = "fm1-brick"
+description = "The FM-1 emulator as a TrimUI Brick (KNULLI) port, on the fm1-eng engine"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Allan Noer"]
+
+# A workspace of its own: SDL2 and the engine (AArch64 hosts only) stay out of the main workspace.
+[workspace]
+
+[dependencies]
+fm1-soc = { path = "../fm1-soc" }
+fm1-eng = { path = "../fm1-eng" }
+font8x8 = "0.3.1"
+sdl2 = "0.37"
+sha2 = "0.10"
+# the hub's card pictures: PNG and JPEG, decoded on a worker thread
+png = "0.18"
+zune-jpeg = { version = "0.5", default-features = false, features = ["std", "neon"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

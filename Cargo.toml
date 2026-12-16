@@ -9,9 +9,9 @@ members = [
     "crates/fm1-map",
     "crates/fm1-web",
 ]
-# the plugin is a workspace of its own (its GUI and plugin dependencies); so is the engine
-# (AArch64 hosts only)
-exclude = ["crates/fm1-plugin", "crates/fm1-eng"]
+# the plugin is a workspace of its own (its GUI and plugin dependencies); so are the engine
+# (AArch64 hosts only) and the Brick port (SDL2, the engine)
+exclude = ["crates/fm1-plugin", "crates/fm1-eng", "crates/fm1-brick"]
 
 [workspace.package]
 # the release's version (a tag v<version> releases it; crates/fm1-plugin keeps the same)

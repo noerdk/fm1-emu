@@ -1,0 +1,11 @@
+#!/bin/sh
+# The linker for aarch64-unknown-linux-gnu (build.sh): zig cc for glibc 2.34. Rust passes the GNU
+# ld workaround -Wl,--fix-cortex-a53-843419 by default for AArch64; zig does not take it.
+for arg do
+    shift
+    case "$arg" in
+        -Wl,--fix-cortex-a53-843419) ;;
+        *) set -- "$@" "$arg" ;;
+    esac
+done
+exec zig cc -target aarch64-linux-gnu.2.34 -Wl,--allow-shlib-undefined "$@"
