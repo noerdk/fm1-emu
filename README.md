@@ -1,5 +1,12 @@
 # FM-1 emulator
 
+> **This is a fork** of [fm1-emu](https://github.com/joakimeriksson/fm1-emu) (branch `brick`). It
+> adds a translating engine for AArch64 hosts (`crates/fm1-eng`), a port to the TrimUI Brick
+> handheld (`crates/fm1-brick`) and the changes to `fm1-core`, `fm1-isa` and `fm1-soc` they use.
+> Both new crates are workspaces of their own, outside the main workspace. Licences: `LICENSE`
+> (fm1-emu) and `LICENSE-FORK` (this fork's changes and additions). No firmware is included.
+> Documentation of the fork follows; everything below is fm1-emu's own README.
+
 The **M-VAVE FM-1** is a pocket FM synthesizer, and a small community writes its own firmwares
 for it: drum machines, grooveboxes, ambient generators, a chord harp. This project emulates the
 FM-1 itself, its CPU, screen, keys, knobs and audio, so every one of those firmwares runs
