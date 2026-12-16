@@ -1,0 +1,29 @@
+[package]
+name = "fm1-eng"
+description = "A translating execution engine for FM-1 firmwares: guest code to AArch64 (macOS and Linux hosts)"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Allan Noer"]
+
+# A workspace of its own: the engine builds on AArch64 hosts only (macOS, Linux), so it stays out
+# of the main workspace, whose crates build everywhere. It uses this repository's fm1-core and
+# fm1-soc.
+[workspace]
+
+[dependencies]
+fm1-core = { path = "../fm1-core" }
+fm1-soc = { path = "../fm1-soc" }
+libc = "0.2"
+
+[features]
+default = ["h1core"]
+# the core's HLE and engine interfaces (always there in this repository's core; the feature
+# marks the code that uses them)
+h1core = []
+
+[profile.release]
+opt-level = 3
+debug = 1
+lto = "thin"
+panic = "abort"
