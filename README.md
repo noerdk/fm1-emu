@@ -1,11 +1,139 @@
-# FM-1 emulator
+# FM-1 on the TrimUI Brick: a fork of fm1-emu
 
-> **This is a fork** of [fm1-emu](https://github.com/joakimeriksson/fm1-emu) (branch `brick`). It
-> adds a translating engine for AArch64 hosts (`crates/fm1-eng`), a port to the TrimUI Brick
-> handheld (`crates/fm1-brick`) and the changes to `fm1-core`, `fm1-isa` and `fm1-soc` they use.
-> Both new crates are workspaces of their own, outside the main workspace. Licences: `LICENSE`
-> (fm1-emu) and `LICENSE-FORK` (this fork's changes and additions). No firmware is included.
-> Documentation of the fork follows; everything below is fm1-emu's own README.
+This fork runs M-VAVE FM-1 synthesizer firmwares in real time on a TrimUI Brick or Brick Pro
+handheld under [KNULLI](https://knulli.org). It does that with a new execution engine,
+`fm1-eng`, which translates FM-1 code to ARM64, and a port, `fm1-brick`, that draws the FM-1's
+screen, plays its audio and maps the Brick's buttons to the synth's panel.
+
+It is a fork of **[fm1-emu](https://github.com/joakimeriksson/fm1-emu) by Joakim Eriksson**, the
+FM-1 emulator. fm1-emu's decoder, interpreter and hardware model do the real work underneath; this
+fork would not exist without them. The fork's changes and additions are by Allan Noer.
+
+**No firmware is included or distributed.** You bring your own `.fwsc` update packages, from their
+makers or through the port's HUB tab, which downloads them from the makers' own releases.
+
+fm1-emu's own README, unchanged, is [below](#fm-1-emulator).
+
+## What is fm1-emu's and what is this fork's
+
+| Part | From | In this fork |
+|---|---|---|
+| `fm1-isa`, `fm1-core`, `fm1-soc` | fm1-emu 0.6.0 (`59842ca`) | Changed: faster decode and JIT, core 1 on a thread, high-level emulation of slow peripherals, an interface for the engine. [docs/changes-from-upstream.md](docs/changes-from-upstream.md) lists every change. |
+| `fm1-emu`, `fm1-live`, `fm1-web`, `fm1-map`, `fm1-plugin`, the web player | fm1-emu | Code unchanged. Built from this fork they run on the changed core, with [different defaults](docs/changes-from-upstream.md#default-behaviour-that-differs-for-fm1-emus-own-front-ends). |
+| `crates/fm1-eng` | this fork | New: the translating engine for AArch64 hosts |
+| `crates/fm1-brick` | this fork | New: the Brick port |
+| `fm1-soc/examples` (corpus-prof, divergence-trace, …) | this fork | New: measuring and comparison tools |
+
+## Status
+
+| Firmware | × real time | Missed audio (60 s) |
+|---|---|---|
+| SHRUB v1.92 | 1.000 | 0 |
+| new SHRUB | 1.000 | 0 |
+| Baud Girl FM-1+VA v102 | 0.990 | 3 |
+| stock FM-1_015 | 0.994 | 2 |
+| Hortator 1.0.1 | 1.000 | 0 |
+| Felucca 1.8.5 | 1.000 | 0 |
+| SLOOP 2.8.5 | 1.000 | 0 |
+| DX747 0.1 | 0.999 | 0 |
+| OberVave 3.9 | 0.999 | 0 |
+| X0X 1.3.1 | 0.999 (at 97–98 % busy) | 0 |
+| Melodee 1.6.1 | 0.867 | 0 |
+
+Measured on a Brick (KNULLI, CPU at 1.8 GHz while the port runs) with a profile-guided build of
+the engine port: 60 s of played notes (a note every 250 ms), counted from 20 s after the firmware
+was chosen, every firmware at the FM-1's real 240 MHz guest clock with the same settings. "Missed
+audio" counts audio halves the firmware did not write in time: played again unchanged, or blank
+between two that sound.
+
+These numbers were measured **before the cleanup** that removed all firmware-specific code for
+this fork, with the lab's build of the same engine (December 2026). After the cleanup the engine's
+output on a Mac was identical to the lab build's. A re-check on the Brick is pending.
+
+> TODO (maintainer): Brick re-check of this fork's build: date, build, results.
+
+Ten of the eleven firmwares tested run at or within 1 % of real time. X0X does it with little
+headroom, so a heavier pattern may fall behind. Melodee does not keep up yet. Any firmware not in
+this table is untested; the port marks hub firmwares "untested here" until they have run.
+
+## Features
+
+- **Firmware picker** with two tabs: LOCAL (your packages, as cards per firmware family, with
+  versions, last speed and save date) and HUB.
+- **The Firmware Hub client.** The HUB tab lists the FM-1 firmwares on
+  [The Firmware Hub](https://thefirmwarehub.com) and downloads them from their makers' GitHub
+  releases, checked by SHA-256. The list is read at most once a day. [docs/hub.md](docs/hub.md)
+- **Controls in layers.** The D-pad and face buttons play; hold L2 for the FM-1's function
+  buttons, R2 for the knobs, both for the keyboard. Per-firmware layouts with an editor in the port.
+  On the Brick Pro the sticks turn the knobs and F1/F2 are shortcuts. [docs/controls.md](docs/controls.md)
+- **LEDs on the Brick Pro** show the layer held, latched buttons, REC and knob turns.
+- **Saves.** One flash save per package, written when you leave a firmware. A new version of a
+  firmware can take its presets from an older version's save.
+- **Preboot.** The firmwares you used last boot behind the picker, so they play at once.
+- **USB MIDI keyboard.** A keyboard plugged into the Brick plays the firmware.
+- **The Brick as a USB MIDI and audio device.** Connected to a computer, the Brick shows up as
+  "FM-1 Brick": the computer plays it over MIDI and can record its sound over the same cable.
+
+## Quick start
+
+You need a Mac with Apple silicon (other hosts are untested), Rust through rustup, and Zig.
+
+```sh
+rustup target add --toolchain stable aarch64-unknown-linux-gnu
+crates/fm1-brick/build.sh
+# -> crates/fm1-brick/target/aarch64-unknown-linux-gnu/release/fm1-brick
+```
+
+`build.sh` fetches an arm64 SDL2 library from Debian for linking unless `SDL_ARM64_LIB` names one.
+Then, on the Brick's SD card:
+
+```
+roms/ports/FM-1.sh            crates/fm1-brick/FM-1.sh
+roms/ports/fm1/fm1-brick      the binary
+roms/ports/fm1/LICENSE, LICENSE-FORK, OFL-Barlow.txt, OFL-PressStart2P.txt
+roms/ports/fm1/firmware/      your .fwsc packages
+```
+
+Make `FM-1.sh` and `fm1-brick` executable, update the game lists in EmulationStation and start
+**FM-1** under **Ports**. Details: [docs/building.md](docs/building.md),
+[docs/installing.md](docs/installing.md).
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [docs/changes-from-upstream.md](docs/changes-from-upstream.md) | Every change to fm1-emu 0.6.0: why, what, effect, and which ones suit a pull request |
+| [docs/architecture.md](docs/architecture.md) | How the crates, the engine and the port fit; the upstream path |
+| [docs/engine.md](docs/engine.md) | The engine's design |
+| [docs/building.md](docs/building.md) | Building on a Mac and for the Brick, linker wrappers, SDL, PGO |
+| [docs/installing.md](docs/installing.md) | Putting the port on a Brick running KNULLI |
+| [docs/configuration.md](docs/configuration.md) | Every environment variable and settings file |
+| [docs/controls.md](docs/controls.md) | Controls, menus, layouts, LEDs, the picker |
+| [docs/hub.md](docs/hub.md) | The Firmware Hub client and the rules it follows |
+| [docs/testing.md](docs/testing.md) | How correctness is checked, and what is proven |
+| [docs/history.md](docs/history.md) | Timeline |
+| [crates/fm1-eng/README.md](crates/fm1-eng/README.md), [crates/fm1-brick/README.md](crates/fm1-brick/README.md) | The two new crates |
+
+## Licence
+
+- fm1-emu and its parts: MIT, © 2026 Joakim Eriksson, in [LICENSE](LICENSE).
+- This fork's changes to `fm1-isa`, `fm1-core` and `fm1-soc`, and `fm1-eng` and `fm1-brick`: MIT,
+  © 2026 Allan Noer, in [LICENSE-FORK](LICENSE-FORK).
+- The picker's fonts, Barlow and Press Start 2P: SIL Open Font License 1.1,
+  [crates/fm1-brick/font/OFL-Barlow.txt](crates/fm1-brick/font/OFL-Barlow.txt) and
+  [OFL-PressStart2P.txt](crates/fm1-brick/font/OFL-PressStart2P.txt).
+- The Firmware Hub's list, which the port reads, is CC BY 4.0; the port shows the credit.
+
+Keep both MIT notices, and the font licences, with any copy of the code or of a binary built from
+it. Firmware packages, flash saves and anything made from firmware are not part of this repository
+and not covered by these licences.
+
+---
+
+*Everything below this line is fm1-emu's README as of 0.6.0, unchanged. It describes fm1-emu, not
+this fork's additions.*
+
+# FM-1 emulator
 
 The **M-VAVE FM-1** is a pocket FM synthesizer, and a small community writes its own firmwares
 for it: drum machines, grooveboxes, ambient generators, a chord harp. This project emulates the
