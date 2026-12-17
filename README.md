@@ -48,9 +48,19 @@ between two that sound.
 
 These numbers were measured **before the cleanup** that removed all firmware-specific code for
 this fork, with the lab's build of the same engine (December 2026). After the cleanup the engine's
-output on a Mac was identical to the lab build's. A re-check on the Brick is pending.
+output on a Mac was identical to the lab build's.
 
-> TODO (maintainer): Brick re-check of this fork's build: date, build, results.
+Brick re-check, 17 December 2026: this fork's build (from commit 66103eb; later commits change only
+comments and docs) against the lab build installed on the Brick, same settings, 60 s of played notes
+each. Both held real time with 0 missed audio refills:
+
+| Firmware | This fork | Lab build |
+|---|---|---|
+| SHRUB | 1.00x, CPU 81-82 % | 1.00x, CPU 76-79 % |
+| Baud Girl FM-1+VA v102 | 0.99-1.00x, CPU 82-83 % | 0.99-1.00x, CPU 75-76 % |
+
+The fork uses a few percent more CPU because the cleanup removed the lab build's per-firmware
+tuning (SHRUB clock, Baud Girl scan divider); it still keeps up.
 
 Ten of the eleven firmwares tested run at or within 1 % of real time. X0X does it with little
 headroom, so a heavier pattern may fall behind. Melodee does not keep up yet. Any firmware not in
