@@ -1338,12 +1338,12 @@ fn h_irq<B: Bus>(ctx: *mut Ctx) -> u32 {
 }
 }
 
-/// FM1_LOOP_BUDGET (default on; 0 off): a chain forward goes into its target past the target's
+/// FM1_LOOP_BUDGET (default off; 1 on, as the TrimUI Brick port has it): a chain forward goes into its target past the target's
 /// limit check, so the limit is checked where code loops back (a backward chain, a computed
 /// jump, an entry from Rust): every loop passes one. A call may overrun its limit by the
 /// longest forward path: an event or interrupt comes that many instructions late.
 pub(crate) fn loop_budget() -> bool {
-    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("FM1_LOOP_BUDGET").map_or(true, |v| v != "0"));
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("FM1_LOOP_BUDGET").is_ok_and(|v| v != "0"));
     *ON && !EXACT_LIMITS.load(std::sync::atomic::Ordering::Relaxed)
 }
 /// FM1_RAM_GUARD (default 0: off): each RAM body checks at its entry that its code is what it

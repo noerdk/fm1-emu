@@ -154,7 +154,7 @@ Upstream code changed in `jit.rs`; the experimental second tier is new (`jit/`).
 | Slow paths out of line, registers preloaded, sp cached, register-pair forwarding, XIP-first loads by hint | — | not measured alone | yes |
 | Fall-through blocks compiled into one unit | `FM1_EXT` (`3,1048576`: parts, instructions) | not measured alone | yes |
 | A unit that branches to its start loops in its own code, registers kept | `FM1_JIT_LOOP` (on) | not measured alone | yes |
-| The run's limit checked at loop edges only | `FM1_LOOP_BUDGET` (on) | not measured alone | **no**: an event can come up to one forward path late |
+| The run's limit checked at loop edges only | `FM1_LOOP_BUDGET` (off; the Brick port turns it on) | not measured alone | **no**: an event can come up to one forward path late |
 | RAM guards optional: compiled RAM code dropped on a code-word write instead | `FM1_RAM_GUARD` (off) | see C6 | yes |
 | C flag not computed when dead | — | not measured alone | yes |
 | Second JIT tier, sampled | `FM1_TIER2` (off; Cargo feature `tier2`) | experimental | — |
@@ -271,10 +271,9 @@ New `hle.rs`. Each piece is keyed to a hardware block, never to a firmware.
   21.9 → 14.2 s. Old path on the Brick: the new SHRUB +47 %; stock the same speed at 84 % instead
   of 92 % busy.
 - **Not exact, by design.** With the LCD piece, one firmware's note onsets move by up to about
-  ±20 ms. `FM1_HLE=0` turns every piece off and gives the exact model; `FM1_HLE_<NAME>=0` turns one
-  off.
-- **Note.** In this fork the HLE pieces are on by default wherever `fm1-soc` is used, including
-  fm1-emu's own front ends.
+  ±20 ms. The pieces are off by default (the exact model); `FM1_HLE=1` turns them on and
+  `FM1_HLE_<NAME>=0` then turns one off. The Brick port sets `FM1_HLE=1` at startup unless the
+  environment says otherwise.
 - **PR candidate: yes, as an opt-in feature** (off by default upstream).
 
 ### S2. Core 0's remembered wait rounds
@@ -436,16 +435,13 @@ USB MIDI in, and the Brick as a USB MIDI and audio device. It runs on the engine
 
 ## Default behaviour that differs for fm1-emu's own front ends
 
-Because the core changes live in `fm1-core` and `fm1-soc`, fm1-emu's desktop, web and plugin
-front ends built from this fork behave differently from 0.6.0 by default:
+The inexact pieces are off by default in `fm1-core` and `fm1-soc`, so fm1-emu's desktop, web and
+plugin front ends built from this fork keep the exact model: the HLE pieces (S1), the wait rounds
+(S2), the spin hold (S3) and `FM1_LOOP_BUDGET` are off unless set. The Brick port turns on
+`FM1_HLE` and `FM1_LOOP_BUDGET` at startup.
 
-- the HLE pieces (S1), the wait rounds (S2) and the spin hold (S3) are on: not exact;
-- `FM1_LOOP_BUDGET` is on: events can come up to one forward path late in compiled code;
-- `FM1_JIT_PIN` pins r0–r7, `FM1_JIT_SPLIT` is on for Linux and Android, core 1's idle-probe
-  rearms are 64.
-
-Set `FM1_HLE=0` and `FM1_LOOP_BUDGET=0` for the exact model. These front ends were not re-tested
-in this fork.
+What does differ by default: `FM1_JIT_PIN` pins r0–r7, `FM1_JIT_SPLIT` is on for Linux and Android,
+core 1's idle-probe rearms are 64 (all exact). These front ends were not re-tested in this fork.
 
 ## Not verified
 

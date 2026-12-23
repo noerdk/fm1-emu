@@ -18,7 +18,7 @@ The design follows four rules:
 
 By default the screen shows the FM-1's front panel around the LCD, and you play it with a
 highlight instead of a button map. Down the left are MASTER, SELECT, PRESETS and ALGORITHM, with
-OCT − / + below them. Along the top are KNOB1–4, under them the 12 buttons (FX SCL ENV LFO /
+OCT − / + below them. Along the top are KNOB1–4, under them the 12 buttons (FX SEL ENV LFO /
 EDIT GLO HOME SAVE / ARP SEQ PLAY REC), and the 27 keys (F3–G5) are along the bottom.
 
 | Brick button | On the panel |
@@ -39,7 +39,7 @@ Three layers on two shoulder buttons. Nothing held is PLAY.
 
 | Brick button | PLAY (nothing held) | FUNCTION (hold L2) | KNOBS (hold R2) | KEYS (hold L2 + R2) |
 | --- | --- | --- | --- | --- |
-| D-pad up / down | PRESETS + / − | GLO / SCL | turn the chosen knob + / − | shape − / + |
+| D-pad up / down | PRESETS + / − | GLO / SEL | turn the chosen knob + / − | shape − / + |
 | D-pad left / right | SELECT − / + | ALGORITHM − / + | ALGORITHM − / + | root − / + (a key) |
 | Y | note 1 | EDIT | choose KNOB1 | note 1 |
 | X | note 4 | ENV | choose KNOB2 | note 4 |
@@ -72,7 +72,7 @@ A standard Brick needs none of these.
 | left stick up/down, left/right | KNOB1, KNOB2 (every layer) |
 | right stick up/down, left/right | KNOB3, KNOB4 (every layer) |
 | sticks with R2 held | left: PRESETS / MASTER, right: ALGORITHM / SELECT |
-| L3 / R3 (press a stick) | SCL / SEQ |
+| L3 / R3 (press a stick) | SEL / SEQ |
 | F1 | back to the firmware picker, saved first |
 | F2 | latch the held function button, or release it if it is latched |
 
@@ -86,7 +86,7 @@ Down is NAVIGATE, for browsing a firmware's menus. It is PLAY except:
 
 | Button | NAVIGATE |
 | --- | --- |
-| A | SCL |
+| A | SEL |
 | B | HOME |
 | X | EDIT |
 | Y | SAVE |
@@ -158,7 +158,7 @@ Y = FX
 stick-l-v = KNOB1+
 [keys]          ; L2 and R2 held
 [navigate]      ; the slider down (or Mode: NAVIGATE)
-A = SCL
+A = SEL
 [labels]        ; shown beside a control's name: "KNOB1 = Cutoff"
 KNOB1 = Cutoff
 [settings]
@@ -175,8 +175,8 @@ Buttons: `up down left right A B X Y L1 R1 start select L3 R3 F1 F2`, and the st
 Controls:
 
 - `none`;
-- the 14 buttons `OCT- OCT+ FX SCL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC` (down while the
-  Brick button is held);
+- the 14 buttons `OCT- OCT+ FX SEL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC` (down while the
+  Brick button is held; `SCL`, this port's name for SEL before, still reads as SEL);
 - `note1` … `note4`, and `key C4` for a fixed key from F3 to G5;
 - the encoders `SELECT+ SELECT- PRESETS+ PRESETS- ALGORITHM+ ALGORITHM- KNOB1+` … `KNOB4-` and
   the pot `MASTER+ MASTER-` (they repeat while held);

@@ -1186,7 +1186,11 @@ impl Cpu {
                                 if let Some(body) = self.jit_body_at(pc, bus.code_writes().is_some() && !mem.ram_code.is_null()) {
                                     #[cfg(target_arch = "aarch64")]
                                     let body = match self.jit.as_ref() { Some(j) if !slot.is_null() => j.fwd_entry(&mut slot, body), _ => body };
-                                    if !slot.is_null() {
+                                    if !slot.is_null() && inside {
+                                        // (a prefix inside a then-part or rep loop is not linked on:
+                                        // a later lap would run through the chain past the construct's
+                                        // end, where `finish_inside` and `rep_own_exit` must see it)
+                                    } else if !slot.is_null() {
                                         // a chainable exit came back: link it once its target is compiled
                                         // SAFETY: the slot is a chain exit of this JIT's code, body a compiled block
                                         unsafe { jit::link(slot, body) };
@@ -8448,33 +8452,45 @@ mod tests {
     fn a_compiled_branch_to_a_rep_loops_end_leaves_the_loop() {
         let mut xip = vec![0u8; 0x100];
         xip[..16].copy_from_slice(&[0x30, 0x81, 0x60, 0xff, 0x01, 0x00, 0x01, 0x00, 0x80, 0x07, 0x80, 0x07, 0xff, 0xea, 0xf8, 0xff]);
-        let run = |jit: bool| {
-            let mut bus = Clocked { ram: vec![0; 0x1000], xip: xip.clone(), cycles: 0, next_due: u64::MAX, irq: false, due_on_mmio: false, writes: 0 };
-            let mut cpu = Cpu::new(0x0200_0000);
+        let new_bus = || Clocked { ram: vec![0; 0x1000], xip: xip.clone(), cycles: 0, next_due: u64::MAX, irq: false, due_on_mmio: false, writes: 0 };
+        // `step` alone is the rule; `run_fast` (with the JIT or without) is run in chunks and, after
+        // each, must be where `step` is after as many instructions. (A chunk can run on through
+        // the rep at the loop's start, where FM1_JIT_REP makes it an op of the fast path, so the
+        // laps are counted on `step`'s side: each time it is back at the start.)
+        for jit in [false, true] {
+            let (mut bus, mut want_bus) = (new_bus(), new_bus());
+            let (mut cpu, mut want) = (Cpu::new(0x0200_0000), Cpu::new(0x0200_0000));
             (cpu.jit_on, cpu.profile) = (jit, true);
-            let mut inside = 0;
-            for lap in 0..200 {
-                assert_eq!(cpu.pc, 0x0200_0000, "lap {lap}");
-                assert_eq!(cpu.rep_end, 0, "lap {lap}: the rep loop before is still in progress");
-                // the rep, then the rest of the lap: the body once or twice, the add, the goto
-                cpu.step(&mut bus).unwrap();
-                while cpu.pc != 0x0200_0000 {
-                    let (rep, compiled) = (cpu.rep_end != 0, cpu.jit_insns);
-                    if cpu.run_fast(&mut bus, 8).unwrap().0 == 0 {
-                        cpu.step(&mut bus).unwrap();
-                    }
-                    if rep {
-                        inside += cpu.jit_insns - compiled;
+            let (mut laps, mut inside) = (0, 0);
+            while laps < 200 {
+                let (rep, compiled) = (cpu.rep_end != 0, cpu.jit_insns);
+                let mut ran = cpu.run_fast(&mut bus, 8).unwrap().0;
+                if ran == 0 {
+                    cpu.step(&mut bus).unwrap();
+                    ran = 1;
+                }
+                if rep {
+                    inside += cpu.jit_insns - compiled;
+                }
+                for _ in 0..ran {
+                    want.step(&mut want_bus).unwrap();
+                    if want.pc == 0x0200_0000 {
+                        laps += 1;
+                        assert_eq!(want.rep_end, 0, "lap {laps}: the rep loop before is still in progress");
                     }
                 }
+                assert_eq!(
+                    (cpu.pc, cpu.rep_end, cpu.rep_count, cpu.regs, cpu.insn_count),
+                    (want.pc, want.rep_end, want.rep_count, want.regs, want.insn_count),
+                    "jit {jit}, lap {laps}"
+                );
             }
-            (cpu.regs, cpu.insn_count, inside)
-        };
-        let (want, got) = (run(false), run(true));
-        // (r0: even, the branch leaves at once; odd, the body runs on, the count goes round)
-        assert_eq!(want.0[0], 399);
-        assert!(got.2 > 100, "compiled code ran {} instructions inside the rep loop", got.2);
-        assert_eq!((want.0, want.1), (got.0, got.1));
+            // (r0: even, the branch leaves at once; odd, the body runs on, the count goes round)
+            assert!(want.regs[0] >= 399, "r0 {}", want.regs[0]);
+            if jit {
+                assert!(inside > 100, "compiled code ran {inside} instructions inside the rep loop");
+            }
+        }
     }
 
     /// A core whose JIT the host refused (`Cpu::jit_refused`) asks for no other and runs

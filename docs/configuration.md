@@ -114,7 +114,7 @@ what each change does.
 | `FM1_JIT_REP_MIN` | `1` | Smallest `rep` count compiled. |
 | `FM1_REP_LAPS` | on | One-instruction `rep` bodies loop on their own in core 1's stretches. |
 | `FM1_JIT_LOOP` | on | A unit that branches to its own start loops in its code. |
-| `FM1_LOOP_BUDGET` | on | The JIT checks its limit at loop edges only. Not exact: an event can come one forward path late. `0`: exact. |
+| `FM1_LOOP_BUDGET` | off (the Brick port: on) | `1`: the JIT checks its limit at loop edges only. Not exact: an event can come one forward path late. |
 | `FM1_RAM_GUARD` | off | Each compiled RAM body checks its code at entry. |
 | `FM1_JIT_PIN` | `1` (r0–r7) | Guest registers pinned between blocks on AArch64. `0` or empty: none. A comma list pins those registers. |
 | `FM1_JIT_SPLIT` | on for Linux/Android, off elsewhere | Hot/cold code layout. |
@@ -128,7 +128,7 @@ what each change does.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `FM1_HLE` | on | Master switch. `0`: every HLE piece off, the exact model. |
+| `FM1_HLE` | off (the Brick port: on) | Master switch. `1`: every HLE piece on unless its own switch is `0`. Off: the exact model, and the pieces below are off unless set to `1`. |
 | `FM1_HLE_LCD` | on | An LCD transfer with its interrupt on ends `FM1_HLE_LCD_CYC` cycles after it starts. |
 | `FM1_HLE_LCD_CYC` | `256` | |
 | `FM1_HLE_LCD_DIV` | `0` | If set, the transfer takes its wire time divided by this instead. |

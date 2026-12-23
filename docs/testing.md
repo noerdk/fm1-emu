@@ -73,9 +73,9 @@ fm1-soc's `hle-runner` produce the same outputs, so the comparison can be rebuil
   only. A firmware whose behaviour depends on interrupt timing at the instruction level could
   behave differently. Several such timing bugs were found and fixed this way
   ([changes-from-upstream.md](changes-from-upstream.md)).
-- **The HLE pieces** change timing on purpose. Lockstep with the HLE defaults on was identical for
-  7 of the 11 firmwares; the other four differ in core 1 or interrupt timing, which was not
-  isolated. With `FM1_HLE=0` lockstep is identical for all eleven.
+- **The HLE pieces** change timing on purpose. Lockstep with them on (`FM1_HLE=1`, as the Brick
+  port runs) was identical for 7 of the 11 firmwares; the other four differ in core 1 or interrupt timing, which was not
+  isolated. Without them (the default) lockstep is identical for all eleven.
 - **Core 1 threaded** is non-deterministic, as threads are. It is checked by function and by soaks.
 - **Only eleven firmwares** were tested. Any other firmware is untested.
 - **Speed** is measured on the Brick with the real port, 60 s of played notes, counted from 20 s

@@ -18,15 +18,16 @@
 //!   Within a sweep the columns follow each other at hardware pace, so a firmware's per-sweep
 //!   debounce counts sweeps as before.
 //! * `FM1_HLE_WAIT`: core 0's remembered wait rounds for every firmware (`FM1_WAIT_IDLE=all`) on
-//!   by default, and core 1's spin hold (`FM1_C1_SPIN`, its own switch `FM1_HLE_C1SPIN`). An explicit
+//!   with the rest, and core 1's spin hold (`FM1_C1_SPIN`, its own switch `FM1_HLE_C1SPIN`). An explicit
 //!   FM1_C1_SPIN / FM1_WAIT_IDLE in the environment still wins.
 //!
-//! `FM1_HLE=0` turns every piece off (the exact model); `FM1_HLE_<NAME>=0` turns one off.
+//! Off by default (the exact model). `FM1_HLE=1` turns every piece on; `FM1_HLE_<NAME>=1` turns
+//! one on, `FM1_HLE_<NAME>=0` one off when `FM1_HLE=1`. (The TrimUI Brick port turns them on.)
 
 use std::sync::LazyLock;
 
 fn env_on(name: &str) -> bool {
-    static ALL: LazyLock<bool> = LazyLock::new(|| std::env::var("FM1_HLE").map_or(true, |v| v != "0"));
+    static ALL: LazyLock<bool> = LazyLock::new(|| std::env::var("FM1_HLE").is_ok_and(|v| v != "0"));
     match std::env::var(name) {
         Ok(v) => v != "0",
         Err(_) => *ALL,

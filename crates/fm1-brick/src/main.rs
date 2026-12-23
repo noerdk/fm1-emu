@@ -38,6 +38,14 @@ fn main() -> Result<(), String> {
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| ".".into());
+    // The cores' inexact speed-ups this port runs with, unless the environment says otherwise:
+    // the high-level peripheral models (fm1-soc's hle.rs) and the JIT's limit checked at loop
+    // edges (fm1-core). Both are off by default in the cores, which keep the exact model.
+    for name in ["FM1_HLE", "FM1_LOOP_BUDGET"] {
+        if std::env::var_os(name).is_none() {
+            std::env::set_var(name, "1");
+        }
+    }
     let saves = dir.join("saves");
     fs::create_dir_all(&saves).map_err(|error| error.to_string())?;
     // (deep8) before SDL starts its threads: they inherit this thread's CPUs
@@ -3902,7 +3910,14 @@ fn emulate(
 
 /// The FM-1's panel as the emulator numbers it (fm1-map): 14 buttons with matrix ids 0..13, then
 /// the 27 keys F3..G5 from id 14, and seven encoders.
-const BUTTONS: [&str; 14] = ["OCT-", "OCT+", "FX", "SCL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC"];
+/// A button's name as `BUTTONS` has it: SCL (this port's name for SEL before) is SEL.
+fn button_name(name: &str) -> &str {
+    if name == "SCL" { "SEL" } else { name }
+}
+
+/// (the button between FX and ENV is SEL, as printed on the FM-1; layouts written with its old
+/// name here, SCL, still read: `button_name`)
+const BUTTONS: [&str; 14] = ["OCT-", "OCT+", "FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC"];
 const REC: u8 = 13;
 const KEY0: u8 = 14;
 const NKEYS: u8 = 27;
@@ -4087,7 +4102,7 @@ impl Bind {
         if let Some(k) = up.strip_prefix("FOCUS ") {
             return KNOBS.iter().position(|(n, _)| *n == k.trim()).map(|k| Bind::Focus(k as u8)).ok_or(false);
         }
-        if let Some(id) = BUTTONS.iter().position(|b| *b == up) {
+        if let Some(id) = BUTTONS.iter().position(|b| *b == button_name(&up)) {
             return Ok(Bind::Button(id as u8));
         }
         if let Some(n) = up.strip_prefix("NOTE").and_then(|n| n.parse::<u8>().ok()).filter(|n| (1..=4).contains(n)) {
@@ -4219,7 +4234,7 @@ impl Profile {
         let knobs = [Turn(1), Turn(-1), Enc(1, -1), Enc(1, 1), Focus(4), Focus(3), Focus(2), Focus(1), Master(-1), Master(1), Button(12), home, scl, seq, Back, Latch, Enc(ENC_PRESETS, 1), Master(1), Enc(1, 1), Enc(ENC_SELECT, 1)];
         let keys = [Shape(-1), Shape(1), Root(-1), Root(1), n[2], n[1], n[3], n[0], Root(-12), Root(12), Menu, home, scl, seq, Back, Latch, k[0], k[1], k[2], k[3]];
         // (NAVIGATE: Baud Girl's menus as its manual has them: SELECT moves, ALGORITHM changes,
-        // SCL ("SEL") enters, HOME goes back)
+        // SEL enters, HOME goes back)
         let navigate = [Enc(ENC_PRESETS, 1), Enc(ENC_PRESETS, -1), Enc(ENC_SELECT, -1), Enc(ENC_SELECT, 1), scl, home, Button(6), Button(9), Button(0), Button(1), Button(12), home, scl, seq, Back, Latch, k[0], k[1], k[2], k[3]];
         [play, function, knobs, keys, navigate]
     }
@@ -4274,7 +4289,7 @@ impl Profile {
             }
             match section.as_str() {
                 "labels" => {
-                    let control = key.to_uppercase();
+                    let control = button_name(&key.to_uppercase()).to_string();
                     if BUTTONS.contains(&control.as_str()) || ENC_NAMES.contains(&control.as_str()) || control == "MASTER" {
                         p.labels.retain(|(c, _)| *c != control);
                         if !value.is_empty() {
@@ -4435,15 +4450,15 @@ struct Stick {
 /// PLAY (nothing held): the D-pad turns PRESETS (up/down) and SELECT (left/right); Y B A X play
 /// four keys; L1/R1 are OCT-/OCT+; START is PLAY, SELECT is HOME.
 /// FUNCTION (L2 held): every Brick button is one of the FM-1's function buttons (Y EDIT, X ENV, A
-/// LFO, B FX, up GLO, down SCL, left/right ALGORITHM, L1 ARP, R1 SEQ, START REC, SELECT SAVE). A
+/// LFO, B FX, up GLO, down SEL, left/right ALGORITHM, L1 ARP, R1 SEQ, START REC, SELECT SAVE). A
 /// function button stays down for as long as the Brick button that pressed it is held, also after
 /// L2 is let go. R2 pressed while function buttons are held latches them; L2 tapped alone lets
 /// every latch go; pressing a latched button's combo again takes it over (let go: it is up).
 /// KNOBS (R2 held): Y X B A choose KNOB1-4, up/down turn the chosen one, left/right ALGORITHM,
 /// L1/R1 MASTER. KEYS (both held): the four notes' root and shape; START the port menu.
-/// NAVIGATE (the slider, or the port menu's mode): PLAY with A SCL, B HOME, X EDIT, Y SAVE.
+/// NAVIGATE (the slider, or the port menu's mode): PLAY with A SEL, B HOME, X EDIT, Y SAVE.
 /// The Pro's sticks turn KNOB1-4 in every layer (with R2: PRESETS, MASTER, ALGORITHM, SELECT);
-/// L3/R3 are SCL/SEQ. F1 goes back to the firmwares, F2 latches what is held (or lets go).
+/// L3/R3 are SEL/SEQ. F1 goes back to the firmwares, F2 latches what is held (or lets go).
 /// MENU opens the port menu (help, customize, mode, firmwares, quit).
 /// A held D-pad direction repeats, faster the longer it is held when it turns something.
 /// (p5) That is the default `Profile`; a firmware's `.controls` file changes any slot of any
