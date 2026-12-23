@@ -1,4 +1,4 @@
-//! (deep12) Warm lists: what a core's block table and JIT made in a session, so that a later
+//! Warm lists: what a core's block table and JIT made in a session, so that a later
 //! session can make it ahead of time (`Cpu::warm_apply`), before the guest first runs it, without
 //! changing the run.
 //!

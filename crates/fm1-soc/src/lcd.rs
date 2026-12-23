@@ -30,7 +30,7 @@ pub struct Lcd {
     /// pixels received since the last RAMWR (trace aid)
     pub pixels_in_window: u64,
     pub display_on: bool,
-    /// (deep8) rows [dirty_lo, dirty_hi) hold pixels changed since a viewer last reset the pair
+    /// rows [dirty_lo, dirty_hi) hold pixels changed since a viewer last reset the pair
     /// (to u16::MAX, 0): the port copies only these. Not part of the machine's state.
     pub dirty_lo: u16,
     pub dirty_hi: u16,

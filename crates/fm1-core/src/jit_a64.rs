@@ -254,7 +254,7 @@ impl Asm {
     pub fn asrv_x(&mut self, rd: Reg, rn: Reg, rm: Reg) { self.e(0x9ac0_2800 | rm << 16 | rn << 5 | rd); }
     pub fn csel_x(&mut self, rd: Reg, rn: Reg, rm: Reg, c: Cond) { self.e(0x9a80_0000 | rm << 16 | (c as u32) << 12 | rn << 5 | rd); }
     pub fn lsrv_x(&mut self, rd: Reg, rn: Reg, rm: Reg) { self.e(0x9ac0_2400 | rm << 16 | rn << 5 | rd); }
-    /// (hle1) 64-bit forms for TIMER4's count computed inline: xd = xn * xm, xd = xn / xm,
+    /// 64-bit forms for TIMER4's count computed inline: xd = xn * xm, xd = xn / xm,
     /// xd = xa - xn * xm, and `ldrb wt, [xn, #off]`
     pub fn mul_x(&mut self, rd: Reg, rn: Reg, rm: Reg) { self.e(0x9b00_7c00 | rm << 16 | rn << 5 | rd); }
     pub fn udiv_x(&mut self, rd: Reg, rn: Reg, rm: Reg) { self.e(0x9ac0_0800 | rm << 16 | rn << 5 | rd); }

@@ -237,7 +237,7 @@ fn covers(e: &IsaEntry, win: u64) -> bool {
 
 /// Decode from a zero-extended little-endian window of up to 6 bytes.
 pub fn decode_win(win: u64, addr: u32) -> Result<Instruction, DecodeError> {
-    // FM1_ISA_SCAN=1: the whole table for every decode, as before deep10 (for comparisons)
+    // FM1_ISA_SCAN=1: the whole table for every decode, as before the indexed decode (for comparisons)
     static SCAN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("FM1_ISA_SCAN").is_ok_and(|v| v != "0"));
     if *SCAN {
         return decode_win_scan(win, addr);
@@ -245,13 +245,13 @@ pub fn decode_win(win: u64, addr: u32) -> Result<Instruction, DecodeError> {
     decode_among(win, addr, candidates(win as u16).iter().map(|&i| &generated_isa::ISA[i as usize]))
 }
 
-/// `decode_win` as it was before deep10: every class of the table looked at. The reference the
+/// `decode_win` as it was before the indexed decode: every class of the table looked at. The reference the
 /// indexed scan is tested against.
 pub fn decode_win_scan(win: u64, addr: u32) -> Result<Instruction, DecodeError> {
     decode_among(win, addr, generated_isa::ISA.iter())
 }
 
-/// (deep10) The classes of the table a window starting with these two bytes can match, in the
+/// The classes of the table a window starting with these two bytes can match, in the
 /// table's order: those whose mask and match agree with them in the low 16 bits. Every class
 /// outside the list fails `(win & mask) == match_` for such a window, so a scan of the list finds
 /// what a scan of the table finds, in the same order. A list is made the first time its two bytes
@@ -373,7 +373,7 @@ pub fn entry_count() -> usize {
 mod tests {
     use super::*;
 
-    /// (deep10) The indexed scan gives the class the scan of the whole table gives: for every
+    /// The indexed scan gives the class the scan of the whole table gives: for every
     /// sample of every class with each of several tails after it, and for random windows.
     #[test]
     fn the_indexed_decode_is_the_table_scan() {

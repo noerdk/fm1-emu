@@ -29,7 +29,7 @@ pub fn lag(slice: u32) -> u64 {
 /// Slices of at least this many instructions (FM1_SLICE) keep a lag of 4 slices (`lag`).
 pub const LONG_SLICE: u32 = 8192;
 
-/// FM1_PAR_LAG_SHORT (deep11; default `LAG_SHORT_SLICES`, 131072 cycles, 0.55 ms at 240 MHz):
+/// FM1_PAR_LAG_SHORT (default `LAG_SHORT_SLICES`, 131072 cycles, 0.55 ms at 240 MHz):
 /// `lag` for short slices only (long ones keep their 4 slices). Not exact: a larger value lets
 /// cpu0 run further ahead of cpu1's worker before it waits.
 fn lag_short() -> u64 {
@@ -42,7 +42,7 @@ fn lag_short() -> u64 {
     })
 }
 
-/// (M2, docs/engine.md) The default of `lag_short` when FM1_PAR_LAG_SHORT is not set, for a
+/// (an external engine, docs/core-speedups.md S4) The default of `lag_short` when FM1_PAR_LAG_SHORT is not set, for a
 /// front end to choose (0: `LAG_SHORT_SLICES`). The new engine sets a tighter bound: with core 0
 /// as fast as it runs there, core 1's worker falls up to the whole lag behind in guest time, and
 /// Melodee 1.6.1 (FreeRTOS SMP) then misses audio refills (Mac, played notes, 8 s: 131072 → 237,
@@ -61,7 +61,7 @@ fn stats() -> bool {
     *V
 }
 
-/// FM1_PAR_SPIN=1 (deep10; default off): the main thread never yields its CPU while it waits for
+/// FM1_PAR_SPIN=1 (default off): the main thread never yields its CPU while it waits for
 /// the worker's run to end (`Par::finish`), it spins. By default it calls `sched_yield` after
 /// 20,000 turns, which lets whatever else is runnable on its CPU have a time slice while the
 /// worker may be done within microseconds. For a front end that gives the two threads a CPU each.
@@ -110,7 +110,7 @@ struct Resp {
     reset: bool,
 }
 
-/// (deep13) the cycles of a worker run held at a time by `spin::hold` before it looks again
+/// the cycles of a worker run held at a time by `spin::hold` before it looks again
 const SPIN_PIECE: u64 = 4096;
 
 const IDLE: u32 = 0;
@@ -118,7 +118,7 @@ const JOB: u32 = 1;
 const DONE: u32 = 2;
 const EXIT: u32 = 3;
 
-/// (M2b, docs/engine.md) A front end's own executor for core 1 on the worker (the new
+/// (an external engine, docs/core-speedups.md S4) A front end's own executor for core 1 on the worker (the new
 /// engine): `run(ctx, cpu, bus, budget)` as `Cpu::run_fast` (instructions run, a tick due). With
 /// one, the worker runs `run_job_eng`: the same jobs, probes, interrupts and spin holds, core 1's
 /// code on the runner.
@@ -127,7 +127,7 @@ pub type Runner = fn(usize, &mut Cpu, &mut ParBus<'_>, u32) -> Result<(u32, bool
 #[derive(Clone, Copy)]
 struct Job {
     cpu: *mut Cpu,
-    /// (M2b) `Par::runner` when the job was handed over
+    /// `Par::runner` when the job was handed over
     runner: Option<(Runner, usize)>,
     cycles: u64,
     mem: JitMem,
@@ -138,12 +138,12 @@ struct Job {
     tick: u32,
     /// how many new idle probes the run may start (`machine::core1_rearms_for`)
     rearms: u32,
-    /// (deep8) a probing stretch runs on past interpreted blocks while the worker has nothing to
+    /// a probing stretch runs on past interpreted blocks while the worker has nothing to
     /// look at (`ParBus::stretch_looks`)
     through: bool,
 }
 
-/// FM1_CORE1_THROUGH (deep8; 1 or `all` on, default off): the worker's probing
+/// FM1_CORE1_THROUGH (1 or `all` on, default off): the worker's probing
 /// stretches do not come back to `run_job` after every interpreted block. `run_job` looks at four
 /// things between `run_fast` calls: a pending interrupt (`irq1`), the flags a request's answer
 /// sets, the probe's registers when the pc is back at its start, and the probe window's end. The
@@ -157,7 +157,7 @@ fn through_on() -> bool {
     *V
 }
 
-/// FM1_CORE1_LAZY_IO (deep11; default on, 0 off; with `FM1_CORE1_THROUGH` only): in a probing stretch, compiled code left at the next block's entry after every helper
+/// FM1_CORE1_LAZY_IO (default on, 0 off; with `FM1_CORE1_THROUGH` only): in a probing stretch, compiled code left at the next block's entry after every helper
 /// call (a load from TIMER5's count or the tick counter, which the worker answers itself; an op
 /// run by the executor), only for the stretch to find that it need not return (`stretch_looks`)
 /// and enter the code again: 145,000 times a guest second under played notes. The helpers now
@@ -176,7 +176,7 @@ pub struct Shared {
     job: UnsafeCell<Option<Job>>,
     result: UnsafeCell<Result<u64, String>>,
     req_pending: AtomicBool,
-    /// (M2b) the worker sleeps (`park_timeout`) between jobs: `start` unparks it
+    /// the worker sleeps (`park_timeout`) between jobs: `start` unparks it
     sleeping: AtomicBool,
     req: UnsafeCell<Req>,
     resp: UnsafeCell<Resp>,
@@ -189,13 +189,13 @@ pub struct Shared {
     ran: AtomicU64,
     wait_ns: AtomicU64,
     work_ns: AtomicU64,
-    /// (FM1_PAR_STATS, deep7) how the worker's runs ended, and the instructions of each kind:
+    /// (FM1_PAR_STATS) how the worker's runs ended, and the instructions of each kind:
     /// [loop found, timer poll, wait/idle/reset, budget spent] x [runs, instructions]; then
     /// probes armed, instructions run probing, instructions run busy
     ends: [AtomicU64; 11],
-    /// (FM1_PAR_STATS, deep8) `run_fast` calls of the worker: all, as a stretch, that ran nothing (a step)
+    /// (FM1_PAR_STATS) `run_fast` calls of the worker: all, as a stretch, that ran nothing (a step)
     calls: [AtomicU64; 3],
-    /// (FM1_PAR_STATS, deep11) `Par::finish_for` by reason: calls, calls that found the worker
+    /// (FM1_PAR_STATS) `Par::finish_for` by reason: calls, calls that found the worker
     /// still running, ns
     why: [[AtomicU64; 3]; 5],
 }
@@ -213,11 +213,11 @@ pub struct Par {
     busy: bool,
     /// cycles cpu0 ran that cpu1 is still owed (`lag`), carried to the next `run_threaded`
     pub owed: u64,
-    /// (deep10, for a front end's log; no effect on the run) how the main thread waited in
+    /// (for a front end's log; no effect on the run) how the main thread waited in
     /// `finish`: calls that had a run to wait for, spin-loop turns, `yield_now` calls, and the
     /// time of every 31st call in ns (the clock twice a slice is too dear: times 31 is the estimate)
     pub waits: [u64; 4],
-    /// (M2b) core 1's executor on the worker (None: upstream's `run_fast`, its JIT)
+    /// core 1's executor on the worker (None: upstream's `run_fast`, its JIT)
     pub runner: Option<(Runner, usize)>,
 }
 
@@ -286,7 +286,7 @@ impl Par {
         unsafe { *self.shared.job.get() = Some(job) };
         soc.par_shared = Arc::as_ptr(&self.shared) as usize;
         self.shared.state.store(JOB, SeqCst);
-        // (M2b) a worker that went to sleep waiting: wake it (its `sleeping` and this `state`
+        // a worker that went to sleep waiting: wake it (its `sleeping` and this `state`
         // are both SeqCst, so one of the two sides sees the other's)
         if self.shared.sleeping.load(SeqCst) {
             if let Some(t) = self.thread.as_ref() {
@@ -409,7 +409,7 @@ fn publish(shared: &Shared, soc: &Soc) {
     shared.irq1.store(any && soc.pending_irq_for(1).is_some(), Relaxed);
 }
 
-/// (M2, for the new engine) The address of the worker's request flag (a byte, set while a request
+/// (for the new engine) The address of the worker's request flag (a byte, set while a request
 /// waits for `service`), 0 when no worker runs: translated code polls it.
 pub fn req_flag(soc: &Soc) -> usize {
     let p = soc.par_shared;
@@ -496,7 +496,7 @@ fn serve(shared: &Shared, soc: &mut Soc) {
     shared.req_pending.store(false, Release);
 }
 
-/// (M2b) FM1_CORE1_SLEEP_US: how long the worker spins for a job before it sleeps until one is
+/// FM1_CORE1_SLEEP_US: how long the worker spins for a job before it sleeps until one is
 /// handed over (default 300 µs; 0 never sleeps: it spins, then yields, as before)
 fn sleep_after() -> Option<std::time::Duration> {
     static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -562,7 +562,7 @@ fn work(shared: &Shared) {
 }
 
 /// The worker's view of the SoC: RAM directly, the rest by request.
-/// (deep12) `Cpu::warm_apply` for core 1 when the worker runs it: built from the SoC as core 1
+/// `Cpu::warm_apply` for core 1 when the worker runs it: built from the SoC as core 1
 /// sees it (`Core1Bus`: the same code reads, memory map and code marks), compiled for the worker's
 /// bus.
 pub(crate) fn warm_core1(c1: &mut Cpu, soc: &mut Soc, list: &[fm1_core::warm::Entry]) -> fm1_core::warm::Stats {
@@ -573,9 +573,9 @@ pub(crate) fn warm_core1(c1: &mut Cpu, soc: &mut Soc, list: &[fm1_core::warm::En
 /// The worker's bus (pub for a `Runner`).
 pub struct ParBus<'a> {
     shared: &'a Shared,
-    /// (M2b) ticks this bus has let pass in the job (`tick`, `add_ticks`): a clock for a runner
+    /// ticks this bus has let pass in the job (`tick`, `add_ticks`): a clock for a runner
     pub clk: u64,
-    /// (M2b) a runner's probe for a polling loop in this call: (pc, registers, sp, instructions
+    /// a runner's probe for a polling loop in this call: (pc, registers, sp, instructions
     /// it may take); the runner compares at its checkpoints whose target is that pc and sets
     /// `probe_end`: PROBE_FOUND (back with the same registers: it left), PROBE_FAILED (back with
     /// others: no longer probing), PROBE_EXPIRED (not back in time)
@@ -591,10 +591,10 @@ pub struct ParBus<'a> {
     polls: bool,
     idle: bool,
     reset: bool,
-    /// (deep8) `Job::through`, and whether a request was made since the last `run_fast` call began
+    /// `Job::through`, and whether a request was made since the last `run_fast` call began
     through: bool,
     asked: bool,
-    /// (deep11) `through`, and FM1_CORE1_LAZY_IO not 0: compiled code's helpers set `stop_io`
+    /// `through`, and FM1_CORE1_LAZY_IO not 0: compiled code's helpers set `stop_io`
     /// only when the stretch would return for it (`stretch_io`)
     lazy_io: bool,
 }
@@ -604,7 +604,7 @@ pub const PROBE_FAILED: u8 = 2;
 pub const PROBE_EXPIRED: u8 = 3;
 
 impl ParBus<'_> {
-    /// (M2b, for a runner) Ticks left before the run must look (`Bus::tick` is due at 0).
+    /// (for a runner) Ticks left before the run must look (`Bus::tick` is due at 0).
     pub fn budget(&self) -> u64 {
         self.budget
     }
@@ -662,7 +662,7 @@ impl ParBus<'_> {
         let o = a.wrapping_sub(RAM_BASE);
         (o as u64 + n as u64 <= self.mem.ram_len as u64).then_some(o as usize)
     }
-    /// (deep14) The offset of an n-byte access in SRAM2 (`JitMem::ram2`, when given), read and
+    /// The offset of an n-byte access in SRAM2 (`JitMem::ram2`, when given), read and
     /// written here directly as compiled code does: plain memory, racy as the RAM's reads.
     #[inline(always)]
     fn ram2_off(&self, a: u32, n: u32) -> Option<usize> {
@@ -863,7 +863,7 @@ fn run_job(shared: &Shared, job: Job) -> Result<u64, String> {
             }
         }
         if !irq {
-            // (deep13, FM1_C1_SPIN) a spin with nothing to do: held, a piece at a time (core 0 runs
+            // (FM1_C1_SPIN) a spin with nothing to do: held, a piece at a time (core 0 runs
             // meanwhile and may post a job; each piece looks again)
             let ran = if crate::spin::on() && !spin_looked {
                 let k = crate::spin::hold(c1, ram, job.mem.ram_base, xip, job.mem.xip_base, left.min(SPIN_PIECE));
@@ -934,7 +934,7 @@ fn run_job(shared: &Shared, job: Job) -> Result<u64, String> {
     Ok(budget - left)
 }
 
-/// (M2b, docs/engine.md) FM1_ENG_C1_CHUNK: the ticks a busy call of the runner may run
+/// (an external engine, docs/core-speedups.md S4) FM1_ENG_C1_CHUNK: the ticks a busy call of the runner may run
 /// before the job looks again (default 2048; core 1's interrupts do not wait for it: the runner
 /// leaves at its next checkpoint when one is pending and core 1 takes interrupts).
 fn eng_chunk() -> u64 {
@@ -944,7 +944,7 @@ fn eng_chunk() -> u64 {
     *V
 }
 
-/// (M2b) `run_job` with core 1's code on a runner (the new engine): the same job, the same
+/// `run_job` with core 1's code on a runner (the new engine): the same job, the same
 /// interrupts (between calls, `TakeIrq`), spin holds and ends. Probing (`FM1_PAR_PROBE`, as
 /// `run_job`): the runner compares at its checkpoints (loop edges, calls, returns) whose target
 /// is the probe's pc (`ParBus::probe`, `Ctx::probe_pc` in its code), and leaves when it is back
@@ -1031,7 +1031,6 @@ fn run_job_eng(shared: &Shared, job: Job, (run, ctx): (Runner, usize)) -> Result
             if was_probing { n_probing += k } else { n_busy += k }
         }
         left = left.saturating_sub(k);
-        probing = probing.saturating_sub(k);
         // (a probe covers one call: found, back with other registers, or not back)
         probing = 0;
         if std::mem::take(&mut bus.wait) || bus.reset || bus.idle {

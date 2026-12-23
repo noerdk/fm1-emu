@@ -1,4 +1,4 @@
-//! (deep13, docs/changes-from-upstream.md) Core 1 spinning with nothing to do, for any firmware.
+//! (docs/core-speedups.md, S3) Core 1 spinning with nothing to do, for any firmware.
 //!
 //! **FM1_C1_SPIN=1 (default off; inexact).** Core 1 waiting for a job often does not poll in a
 //! round that comes back to the state it began in (which `run_cpu1`'s probes find and stop at,
@@ -24,7 +24,7 @@ use fm1_core::{Bus, Cpu, PlainState};
 pub fn on() -> bool {
     static V: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| match std::env::var("FM1_C1_SPIN") {
         Ok(v) => v == "1",
-        // (hle1) with the HLE model unless FM1_HLE_C1SPIN=0 (docs/changes-from-upstream.md)
+        // with the HLE model unless FM1_HLE_C1SPIN=0 (docs/core-speedups.md, S3)
         Err(_) => crate::hle::c1spin(),
     });
     *V
@@ -52,12 +52,12 @@ struct Spin {
     held: u64,
     probes: u64,
     hits: u64,
-    /// (hle1) cycles held since core 1 last ran for real, and: the next look runs it for real
+    /// cycles held since core 1 last ran for real, and: the next look runs it for real
     since_real: u64,
     real_next: bool,
 }
 
-/// (hle1) FM1_C1_SPIN_CAP: after this many cycles held, core 1 runs one run for real before it
+/// FM1_C1_SPIN_CAP: after this many cycles held, core 1 runs one run for real before it
 /// may be held again (0: never). A round that loads only but leaves by its registers (in one
 /// firmware's wait a register moves like a random generator's state) was held for good:
 /// its registers never moved, so it never left, and core 1's audio work stopped (section 22).

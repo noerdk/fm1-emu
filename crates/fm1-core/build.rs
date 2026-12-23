@@ -10,7 +10,7 @@ fn main() {
     }
 }
 
-// (deep12) FM1_WARM_BUILD: the build a warm list belongs to (`warm::build_id`): FNV-1a over the
+// FM1_WARM_BUILD: the build a warm list belongs to (`warm::build_id`): FNV-1a over the
 // sources of fm1-isa, fm1-core and fm1-soc, file by file in name order. What the block builder and
 // the JIT make of guest code is a function of these (and the guest's bytes); the port's own source
 // and the compiler's flags do not change it.

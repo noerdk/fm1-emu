@@ -119,8 +119,7 @@ what each change does.
 | `FM1_JIT_PIN` | `1` (r0–r7) | Guest registers pinned between blocks on AArch64. `0` or empty: none. A comma list pins those registers. |
 | `FM1_JIT_SPLIT` | on for Linux/Android, off elsewhere | Hot/cold code layout. |
 | `FM1_EXT` | `3,1048576` | How far a compiled unit runs on past its first block (parts, instructions). |
-| `FM1_TIER2` | off | Second JIT tier (needs the Cargo feature `tier2`). |
-| `FM1_T2_PARTIAL`, `FM1_T2_DEBUG`, `FM1_T2_STATS`, `FM1_EXIT_HIST`, `FM1_JIT_MAP=<file>` | off | Diagnosis and profiling. |
+| `FM1_EXIT_HIST`, `FM1_JIT_MAP=<file>` | off | Diagnosis and profiling. |
 
 ## The SoC (fm1-soc)
 

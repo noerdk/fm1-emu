@@ -78,7 +78,7 @@ impl P33 {
         }
     }
 
-    /// (M2d, `Soc::jit_p33`) the fields' offsets (`p33` left 0 for the Soc to fill)
+    /// (`Soc::jit_p33`) the fields' offsets (`p33` left 0 for the Soc to fill)
     pub(crate) fn layout() -> crate::JitP33 {
         let o = |x: usize| x as u32;
         crate::JitP33 {

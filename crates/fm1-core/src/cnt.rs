@@ -1,4 +1,4 @@
-//! Diagnostics for the key-scan period's cost (deep5, docs/changes-from-upstream.md).
+//! Diagnostics for the key-scan period's cost (docs/core-speedups.md, C13).
 //!
 //! `--cfg fm1_state`: core 0's phase in a global (`PHASE`), for a sampling profiler to read.
 //! `--cfg fm1_count`: per-thread event counters, split by that phase (implies the phase).
@@ -131,7 +131,7 @@ pub fn trace_take() -> Vec<(u8, &'static str, u64)> {
     Vec::new()
 }
 
-// (deep14) Dynamic histograms by category and op kind (`--cfg fm1_count`): which ops run where
+// Dynamic histograms by category and op kind (`--cfg fm1_count`): which ops run where
 // (interpreted plain, careful, through `h_op`). Keyed by the op's variant; the name is made once.
 #[cfg(fm1_count)]
 thread_local! {
@@ -160,7 +160,7 @@ pub fn hist_take() -> Vec<(&'static str, String, u64)> {
     Vec::new()
 }
 
-/// (deep14) The histogram key of a value's variant (and a Raw op's route: the caller's `extra`).
+/// The histogram key of a value's variant (and a Raw op's route: the caller's `extra`).
 pub fn key_of<T>(_v: &T, extra: u64) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();

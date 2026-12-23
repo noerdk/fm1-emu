@@ -15,7 +15,7 @@ const PATTERN: u32 = 0x5555_5555 & ((1 << ALTERNATING) - 1);
 /// fading tail can repeat exactly or flicker in its last bits.
 const FLAT: i64 = 4 << 8;
 
-/// (M2d) FM1_REFILL_LOG: a line per half to stderr (`Refill::half`)
+/// FM1_REFILL_LOG: a line per half to stderr (`Refill::half`)
 static LOG: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| std::env::var("FM1_REFILL_LOG").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
 
 #[derive(Default)]
@@ -29,13 +29,13 @@ pub struct Refill {
     seen: u32,
     /// halves the firmware did not refill in time
     pub starved: u64,
-    /// (M2c) of `starved`, those counted by the alternating rule on a sounding half within
+    /// of `starved`, those counted by the alternating rule on a sounding half within
     /// `QUIET` peak to peak: a tail some 70 dB down flickering across `FLAT` half by half (the
-    /// stock firmware's false positives, docs/changes-from-upstream.md), told apart for the reports
+    /// stock firmware's false positives, docs/core-speedups.md, S10), told apart for the reports
     pub starved_quiet: u64,
     /// the half `Soc::advance` reads, kept so that a half allocates nothing
     pub buf: Vec<u32>,
-    /// (M2d) misses shown by the words themselves, unlike `starved`'s alternating rule: a half
+    /// misses shown by the words themselves, unlike `starved`'s alternating rule: a half
     /// that is not constant played again word for word (stale: not rewritten since it last
     /// played) ...
     pub replayed: u64,
@@ -51,7 +51,7 @@ pub struct Refill {
     pub at_ms: u64,
 }
 
-/// (M2d) `Refill::partial`'s least run of words
+/// `Refill::partial`'s least run of words
 const PARTIAL: usize = 32;
 
 impl Refill {
@@ -79,7 +79,7 @@ impl Refill {
                 self.starved_quiet += 1;
             }
         }
-        // (M2d) the misses the words show
+        // the misses the words show
         let replayed = p2p > 0 && played == words;
         let dropped = self.gap && !flat;
         self.gap = p2p == 0 && self.sounding & 2 != 0;
@@ -92,7 +92,7 @@ impl Refill {
         self.dropped += dropped as u64;
         self.partial += partial as u64;
         match *LOG {
-            // (M2d, FM1_REFILL_LOG=1) one line a half: its address, peak to peak, flat, counted
+            // (FM1_REFILL_LOG=1) one line a half: its address, peak to peak, flat, counted
             // by `starved`'s rules, `starved`, replayed, the half before dropped, partial
             1 => eprintln!("RH {adr:08x} {p2p} {} {} {} {} {} {} {}", flat as u8, same as u8, flagged as u8, self.starved, replayed as u8, dropped as u8, partial as u8),
             // (=2) a line for each half counted by any rule: guest ms, what counted it, and the totals
@@ -115,7 +115,7 @@ impl Refill {
     }
 }
 
-/// (M2c) A sounding half this quiet (peak to peak on its louder channel, 64 steps of the
+/// A sounding half this quiet (peak to peak on its louder channel, 64 steps of the
 /// 16-bit output, -54 dBFS) is a tail, not a missed refill's repeated sound.
 const QUIET: i64 = 64 << 8;
 

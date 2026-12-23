@@ -53,7 +53,7 @@ pub(crate) fn core1_rearms() -> u32 {
 /// with fewer key-scan interrupts core 1's polling loop between jobs runs longer between them,
 /// and with too few probes a run it was run out for real.
 pub(crate) fn core1_rearms_for(soc: &Soc) -> u32 {
-    // (hle1, FM1_HLE_SCAN) a key scan held to its heartbeat: as a divider of the hardware's
+    // (FM1_HLE_SCAN) a key scan held to its heartbeat: as a divider of the hardware's
     // ~4.5 kHz sweeps
     let div = if soc.periph.hst[crate::hle::ST_SWEEP_HELD] != 0 { crate::hle::scan_rearm_div() } else { 1 };
     core1_rearms().saturating_mul(div.min(1 << 16) as u32)
@@ -85,7 +85,7 @@ impl Core1Bus<'_> {
     fn count_io(&mut self, a: u32) {
         // (not the clock's counters, TIMER5's and the tick's, nor TIMER5's ignored count write:
         // the worker serves those itself, `par::ParBus`)
-        // (deep14) nor SRAM2, which the worker reads and writes itself too (`par::ParBus`)
+        // nor SRAM2, which the worker reads and writes itself too (`par::ParBus`)
         if (a.wrapping_sub(RAM_BASE) as usize) >= self.soc.ram.len() && !matches!(a, 0x10904 | 0x1eef0f0)
             && !(crate::sram2_inline() && (a.wrapping_sub(crate::SRAM2_BASE) as usize) < self.soc.sram2.len())
         {
@@ -330,7 +330,7 @@ impl Bus for Core1Loads<'_> {
 /// runs for that last slice (`run_dual`). Not with a core 1 that misreads (`Soc::flaky_core1`):
 /// its skipped rounds would have drawn from the generator.
 ///
-/// **FM1_WAIT_IDLE=1 (deep6; `free`, not exact; on by default with FM1_HLE_WAIT).** A wait
+/// **FM1_WAIT_IDLE=1 (`free`, not exact; on by default with FM1_HLE_WAIT).** A wait
 /// that only loads is treated as `idle` is. A round a probe has proved, whose instructions all
 /// read only registers, sp and what they load from RAM or the XIP image and write only
 /// registers (`Cpu::loads_only_at`: no store, no peripheral, no call into the bus), is kept as a
@@ -455,7 +455,7 @@ struct Visit {
     adc: crate::periph::AdcState,
     at: u32,
     log: usize,
-    /// (deep6) the lengths of the load log and the impure-call count then
+    /// the lengths of the load log and the impure-call count then
     reads: usize,
     impure: u32,
 }
@@ -636,7 +636,7 @@ struct ProbeBus<'a> {
     log: &'a mut Vec<(u32, u32)>,
     /// the P33 port before the probe's first store to it
     p33: &'a mut Option<p33::P33>,
-    /// (deep6, remembered rounds) the aligned words loaded, with what they held; and the count
+    /// (remembered rounds) the aligned words loaded, with what they held; and the count
     /// of what a remembered round may not do (a store, a load elsewhere, a call into the bus)
     reads: &'a mut Vec<(u32, u32)>,
     impure: &'a mut u32,
@@ -658,7 +658,7 @@ impl ProbeBus<'_> {
         false
     }
 
-    /// (deep6) A load of `width` bytes at `a` went ahead: the aligned words it covers, for a
+    /// A load of `width` bytes at `a` went ahead: the aligned words it covers, for a
     /// remembered round.
     #[inline]
     fn note(&mut self, a: u32, width: u32) {
@@ -1006,7 +1006,7 @@ fn probe_loop(cpu: &mut Cpu, soc: &mut Soc, slice: u32, beyond: u32) -> u32 {
                         ls.scratch.sort_by_key(|e| e.0);
                         ls.scratch.dedup_by_key(|e| e.0);
                         if ls.scratch.iter().all(|&(w, old)| soc.ram.read32(w) == old) {
-                            // (deep6: a round that only loaded is remembered; `usize::MAX`: not one)
+                            // (a round that only loaded is remembered; `usize::MAX`: not one)
                             reads0 = if ls.seen[j].impure == ls.impure { ls.seen[j].reads } else { usize::MAX };
                             break Ok(i - ls.seen[j].at);
                         }
@@ -1120,7 +1120,7 @@ fn probe_loop(cpu: &mut Cpu, soc: &mut Soc, slice: u32, beyond: u32) -> u32 {
     ran
 }
 
-/// (M2c, diagnosis) FM1_IRQ_TRACE: every interrupt core 0 takes, and every audio half the DMA
+/// (diagnosis) FM1_IRQ_TRACE: every interrupt core 0 takes, and every audio half the DMA
 /// takes (`Soc::advance`), on stderr, with the last two halves' hashes
 pub static IRQ_TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("FM1_IRQ_TRACE").is_some());
 pub static HALF_ADR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1222,7 +1222,7 @@ pub fn run_blocks(cpu: &mut Cpu, soc: &mut Soc, n: u32, pending_tick: &mut bool)
             soc.chip_reset(cpu);
             break;
         }
-        // (deep6, FM1_WAIT_IDLE) an interrupt about to be taken out of a remembered round: a
+        // (FM1_WAIT_IDLE) an interrupt about to be taken out of a remembered round: a
         // look after its rti
         let waiting = soc.loop_skip.free && soc.loop_skip.enabled && cpu.irq_levels.is_empty() && soc.periph.any_pending() && LoopSkip::known_round(cpu, soc).is_ok();
         cpu0_between(cpu, soc);
@@ -1238,7 +1238,7 @@ pub fn run_blocks(cpu: &mut Cpu, soc: &mut Soc, n: u32, pending_tick: &mut bool)
         // stay raised
         let exact = soc.xip_cache.is_none() && !soc.strict_align && !cpu.cost_model;
         let beyond = soc.loop_skip.beyond;
-        // (deep6, FM1_WAIT_IDLE) a remembered round: its rounds before the next due tick skipped
+        // (FM1_WAIT_IDLE) a remembered round: its rounds before the next due tick skipped
         // without a probe (k * l cycles, the next instruction's tick unpaid, as `probe_loop`
         // skips them), and not counted in `done`: see `LoopSkip`
         if soc.loop_skip.free && soc.loop_skip.enabled && exact && !soc.cpu1_release && !soc.periph.any_pending() {
@@ -1438,7 +1438,7 @@ fn run_cpu1_in(c1: &mut Cpu, soc: &mut Soc, cycles: u64, probe: (u32, [u32; 16],
             }
         }
         if irq.is_none() && until.is_none() {
-            // (deep13, FM1_C1_SPIN) a spin with nothing to do: held to the run's end
+            // (FM1_C1_SPIN) a spin with nothing to do: held to the run's end
             // (one look a run, and another after a look that ran core 1 on)
             let ran = if crate::spin::on() && !spin_looked {
                 let k = crate::spin::hold(c1, soc.ram.bytes(), RAM_BASE, &soc.xip, crate::XIP_BASE, left);
@@ -1688,7 +1688,7 @@ fn run_dual_from(
             c.jit_on = jit_on;
             // (FM1_STRICT costs core 1's instructions as core 0's)
             c.cost_model = soc.xip_cache.is_some();
-            // (deep12) a warm list recorded for the machine: core 1's too
+            // a warm list recorded for the machine: core 1's too
             c.warm_record(soc.warm_rec);
             c
         });
@@ -2021,13 +2021,13 @@ impl Machine {
         ran
     }
 
-    /// (deep10, for a front end's log) How the main thread has waited for core 1's worker so far
+    /// (for a front end's log) How the main thread has waited for core 1's worker so far
     /// (`Par::waits`): waits, spin turns, yields, and the time of every 31st wait in ns.
     pub fn core1_waits(&self) -> [u64; 4] {
         self.par.as_ref().map_or([0; 4], |p| p.waits)
     }
 
-    /// (deep10, for a front end's log) What makes a run slow that the guest did not ask for:
+    /// (for a front end's log) What makes a run slow that the guest did not ask for:
     /// bodies compiled, the ns that took, times a core's compiled code was all dropped (all three
     /// of every machine in the process: `fm1_core::jit_compile_stats`), and this machine's count
     /// of writes to RAM words marked as code (each drops all compiled code of both cores); then
@@ -2037,7 +2037,7 @@ impl Machine {
         [c[0], c[1], c[2], self.soc.ram.code_writes, b[0], b[1], b[2]]
     }
 
-    /// (deep12) Record a warm list (`fm1_core::warm`) from now on, both cores (core 1 from its
+    /// Record a warm list (`fm1_core::warm`) from now on, both cores (core 1 from its
     /// release), or stop and drop what was recorded.
     pub fn warm_record(&mut self, on: bool) {
         self.soc.warm_rec = on;
@@ -2047,7 +2047,7 @@ impl Machine {
         }
     }
 
-    /// (deep12) What both cores recorded since the last call.
+    /// What both cores recorded since the last call.
     pub fn warm_take(&mut self) -> Vec<fm1_core::warm::Entry> {
         let mut v = self.cpu.warm_take();
         if let Some(c1) = self.cpu1.as_mut() {
@@ -2056,7 +2056,7 @@ impl Machine {
         v
     }
 
-    /// (deep12) Build and compile ahead what a warm list holds (`Cpu::warm_apply`), between runs:
+    /// Build and compile ahead what a warm list holds (`Cpu::warm_apply`), between runs:
     /// core 0 for the SoC; core 1 for the bus its next run will use, the worker's if the worker
     /// runs it (and the chip has not been reset since: `run` drops core 1's code then), else
     /// `Core1Bus`. The second result names that bus.

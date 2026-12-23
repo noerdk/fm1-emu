@@ -1,4 +1,4 @@
-//! (deep12) A warm list's file (`fm1_core::warm`): one per firmware, beside its flash save.
+//! A warm list's file (`fm1_core::warm`): one per firmware, beside its flash save.
 //! (`Machine::warm_record`, `warm_take` and `warm_apply` make and apply the list.)
 //!
 //! Text: a header `fm1-warm 1 build=<emulator build> fw=<key> sessions=<n>`, then one entry a line,

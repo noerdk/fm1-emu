@@ -325,9 +325,9 @@ pub struct Periph {
     adc_sample: u16,
     /// Scheduled front-panel actions: (cycle, action).
     pub script: VecDeque<(u64, Action)>,
-    /// (hle1) survey counters (`crate::hle::ST_*`)
+    /// survey counters (`crate::hle::ST_*`)
     pub hst: [u64; crate::hle::ST_N],
-    /// (hle1, FM1_HLE_SCAN) columns latched in the sweep under way (bit = column), a sweep was
+    /// (FM1_HLE_SCAN) columns latched in the sweep under way (bit = column), a sweep was
     /// completed since the last SPI2 transfer began, when the last sweep's first transfer ends,
     /// the panel is quiet from this cycle on, and a held transfer's hardware end (0: none held)
     scan_swept: u16,
@@ -335,10 +335,10 @@ pub struct Periph {
     scan_last_start: u64,
     scan_quiet_from: u64,
     scan_held_hw: u64,
-    /// (hle1) `hz` once TIMER4's count has been read through the helper with one tick a cycle; 0:
+    /// `hz` once TIMER4's count has been read through the helper with one tick a cycle; 0:
     /// compiled code leaves the read to the helper
     t4_jit_hz: u64,
-    /// (hle1) `read_t4_count` looks for polls outside ISRs (`skip_idle`); inside them it does
+    /// `read_t4_count` looks for polls outside ISRs (`skip_idle`); inside them it does
     /// not (always off: compiled code computes those reads itself)
     t4_watch: bool,
     t4_isr_watch: bool,
@@ -995,7 +995,7 @@ impl Periph {
 
     // ---- registers ------------------------------------------------------
 
-    /// (hle1) where compiled code finds TIMER4's inputs (`Bus::jit_t4`), offsets from `Periph`
+    /// where compiled code finds TIMER4's inputs (`Bus::jit_t4`), offsets from `Periph`
     pub(crate) fn jit_t4_layout() -> fm1_core::JitT4 {
         use std::mem::offset_of;
         let o = |x: usize| x as u32;
@@ -1020,7 +1020,7 @@ impl Periph {
     }
 
     pub(crate) fn read_t4_count(&mut self) -> u32 {
-        // (hle1) compiled code may compute the count itself from now on (`jit_t4_layout`)
+        // compiled code may compute the count itself from now on (`jit_t4_layout`)
         self.t4_jit_hz = if self.cycle_ticks == 1 { self.hz } else { 0 };
         (self.t4_watch, self.t4_isr_watch) = (self.skip_idle, false);
         if self.t4_con & 1 == 0 {
@@ -1442,7 +1442,7 @@ impl Periph {
         let clk = (60_000_000 / (baud as u64 + 1)).max(1);
         let wire = (bytes.max(1) as u64 * 8 * self.hz / clk).max(1);
         self.spi1_wire += wire;
-        // (hle1, FM1_HLE_LCD) the FM-1's LCD: the transfer ends as soon as its driver can take it
+        // (FM1_HLE_LCD) the FM-1's LCD: the transfer ends as soon as its driver can take it
         let dur = if self.board == crate::Board::Fm1 && crate::hle::lcd() {
             let d = crate::hle::lcd_div();
             wire.min(if d == 0 { crate::hle::lcd_cyc() } else { (wire / d).max(crate::hle::lcd_cyc()) })
@@ -1481,7 +1481,7 @@ impl Periph {
             self.spi2_next = self.cycles.saturating_add(dur.max(1));
             self.hst[crate::hle::ST_SPI2_IRQ] += 1;
             self.scan_held_hw = 0;
-            // (hle1, FM1_HLE_SCAN) a new sweep begins: with the panel quiet, at the heartbeat's pace
+            // (FM1_HLE_SCAN) a new sweep begins: with the panel quiet, at the heartbeat's pace
             if self.scan_sweep_done && self.board == crate::Board::Fm1 && crate::hle::scan() {
                 self.scan_sweep_done = false;
                 if self.cycles >= self.scan_quiet_from && self.enc_pending.iter().all(|&p| p == 0) {
@@ -1499,7 +1499,7 @@ impl Periph {
         }
     }
 
-    /// (hle1) the panel's input changed: the key scan runs at hardware pace for a while, and a
+    /// the panel's input changed: the key scan runs at hardware pace for a while, and a
     /// sweep held for the heartbeat starts now (no later than its hardware time)
     fn scan_input_changed(&mut self) {
         self.scan_quiet_from = self.cycles.saturating_add(self.hz / 1000 * crate::hle::scan_hold_ms());
@@ -1523,7 +1523,7 @@ impl Periph {
         }
     }
 
-    /// (M2d, `Soc::jit_gpio_a`) the offsets of `pa_out` (u32) and `sr_shift` (u16)
+    /// (`Soc::jit_gpio_a`) the offsets of `pa_out` (u32) and `sr_shift` (u16)
     pub(crate) fn adc_layout() -> crate::JitAdc {
         use std::mem::offset_of;
         crate::JitAdc {
@@ -1555,7 +1555,7 @@ impl Periph {
             if self.in_isr {
                 self.hst[crate::hle::ST_LATCH_ISR] += 1;
             }
-            // (hle1) a sweep: every one of the 11 columns selected (driven low) at least once
+            // a sweep: every one of the 11 columns selected (driven low) at least once
             self.scan_swept |= !self.sr_latched & 0x7ff;
             if self.scan_swept == 0x7ff {
                 self.scan_swept = 0;

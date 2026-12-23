@@ -326,7 +326,7 @@ impl Usb {
         )
     }
 
-    /// (M2d) Where compiled code finds `cable` (bool) and `con1` (u32), from the Usb.
+    /// Where compiled code finds `cable` (bool) and `con1` (u32), from the Usb.
     pub(crate) fn layout() -> (u32, u32) {
         (std::mem::offset_of!(Usb, cable) as u32, std::mem::offset_of!(Usb, con1) as u32)
     }

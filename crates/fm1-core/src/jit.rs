@@ -60,7 +60,7 @@ pub struct JitMem {
     pub xip: *const u8,
     pub xip_base: u32,
     pub xip_len: u32,
-    /// (deep14) A second RAM to read and write directly (the FM-1's SRAM2), on the same terms as
+    /// A second RAM to read and write directly (the FM-1's SRAM2), on the same terms as
     /// `ram` but with no code in it (no flags: the bus counts no code writes there): `ram2_len`
     /// bytes from guest `ram2_base`; a length of 0: none. Compiled code tries it on a load's or
     /// store's way to the bus (`Gen::emit_cold`), where it would otherwise call the bus.
@@ -99,7 +99,7 @@ pub struct Ctx {
     pred: [u32; 3],
     code_version: Option<u64>,
 }
-/// (hle1) `take_mmio`'s kinds past `jit_mmio`'s words (the "bits a read clears" slot)
+/// `take_mmio`'s kinds past `jit_mmio`'s words (the "bits a read clears" slot)
 const MMIO_T4: u32 = u32::MAX;
 const MMIO_PTR: u32 = u32::MAX - 1;
 const OFF_EXTRA: u32 = std::mem::offset_of!(Ctx, extra) as u32;
@@ -115,9 +115,6 @@ const _: () = assert!(std::mem::offset_of!(Ctx, brk) == OFF_BRK as usize);
 const _: () = assert!(std::mem::offset_of!(Ctx, bus) == OFF_BUS as usize);
 const _: () = assert!(std::mem::offset_of!(Ctx, irq) == OFF_BRK as usize + 4);
 const _: () = assert!(std::mem::offset_of!(Ctx, slot) == OFF_SLOT as usize);
-
-#[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-pub(crate) mod tier2;
 
 // ------------------------------------------------------------------ executable memory
 // macOS (Apple silicon): a MAP_JIT mapping, writable or executable per thread, toggled around a
@@ -342,9 +339,6 @@ pub struct Jit {
     /// the blocks that fall through from the one about to be compiled (`compile`'s `ext`),
     /// set by the caller for that one compile
     pub(crate) ext: Vec<(u32, Vec<crate::BOp>)>,
-    /// the second tier's regions (`tier2`)
-    #[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-    pub(crate) t2: T2,
     /// body -> bytes of its limit check at its start: a forward chain goes in past it
     /// (`fwd_entry`, FM1_LOOP_BUDGET)
     fast: std::collections::HashMap<usize, u32>,
@@ -354,17 +348,17 @@ pub struct Jit {
     reps: std::collections::HashMap<u32, Entry>,
     /// the rep block's end for the unit about to be compiled (`rep_entry`), for `compile`
     rep_next: Option<u32>,
-    /// (deep12) units compiled ahead from a warm list (`precompile`), and rep loops
+    /// units compiled ahead from a warm list (`precompile`), and rep loops
     /// (`precompile_rep`), by pc: installed when the run compiles a unit there, if it would compile
     /// the same (`take_pending`)
     pending: std::collections::HashMap<u32, Pending>,
     rep_pending: std::collections::HashMap<u32, Pending>,
-    /// (deep12) while compiling ahead: the computed jumps' table entries a body would have made,
+    /// while compiling ahead: the computed jumps' table entries a body would have made,
     /// made at its install instead
     defer: Option<Vec<(u32, *const u8)>>,
 }
 
-/// (deep12) A unit compiled ahead (`Jit::precompile`): what it was compiled from besides the block's
+/// A unit compiled ahead (`Jit::precompile`): what it was compiled from besides the block's
 /// ops (`crate::unit_inputs`), the registers the code generator read of the hint and their values,
 /// the result, and its computed jumps' table entries.
 struct Pending {
@@ -374,11 +368,11 @@ struct Pending {
     list: Vec<(u32, *const u8)>,
 }
 
-/// (deep12) Compiling ahead stops once the code cache holds this much (64 MB in all): what the
+/// Compiling ahead stops once the code cache holds this much (64 MB in all): what the
 /// session compiles itself keeps the room it had.
 const PENDING_ROOM: usize = 24 << 20;
 
-/// (deep12) Of every core in the process: units installed from a warm list's compile ahead, and
+/// Of every core in the process: units installed from a warm list's compile ahead, and
 /// those compiled afresh although one was pending (the registers the hint read differed; the
 /// inputs differed).
 pub static WARM_STATS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
@@ -404,29 +398,6 @@ pub(crate) fn rep_min() -> u32 {
 pub(crate) fn rep_body_op(o: &crate::BOp) -> bool {
     !o.careful && !o.pair_head && !o.glue && !o.fast.may_jump() && !o.fast.reads_flags()
         && !matches!(o.fast, Fast::Swap { .. } | Fast::IfBlk { .. })
-}
-
-/// The second tier's regions, and where the first tier's code enters them: each block of a
-/// region has an adapter (`Jit::t2_adapter`), and the first tier's body of that block (when it
-/// has one, and every one compiled later) is patched into a branch to it.
-#[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-#[derive(Default)]
-pub(crate) struct T2 {
-    /// pc -> (region, adapter)
-    at: std::collections::HashMap<u32, (usize, *const u8)>,
-    regions: Vec<T2Region>,
-    /// set by a stale region's adapter (its RAM code changed): 1 + the region (`t2_drop_stale`)
-    pub(crate) stale: Box<u32>,
-    /// seeds a region was tried from (`Cpu::t2_sample`)
-    pub(crate) tried: std::collections::HashSet<u32>,
-}
-#[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-struct T2Region {
-    pcs: Vec<u32>,
-    /// the first tier's bodies patched into its adapters, and their first words before
-    patched: Vec<(*mut u32, u32)>,
-    #[allow(dead_code)]
-    guards: Vec<Box<RamGuard>>,
 }
 
 /// What generated code holds the address of besides its RAM guards, kept as long as the code
@@ -520,18 +491,18 @@ impl std::fmt::Debug for Jit {
 const HOT: u32 = 32;
 
 thread_local! {
-    /// (deep12) the guest registers whose values as the block began (`Jit::hint`) the code
+    /// the guest registers whose values as the block began (`Jit::hint`) the code
     /// generator has read since `hint_used_take` (a warm list records them: `crate::warm`)
     static HINT_USED: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
 }
 
-/// (deep12) The code generator reads `Gen::hint[r]`.
+/// The code generator reads `Gen::hint[r]`.
 #[inline]
 fn hint_read(r: u8) {
     HINT_USED.with(|h| h.set(h.get() | 1 << (r & 15)));
 }
 
-/// (deep12) The registers whose hints were read since the last call (then cleared).
+/// The registers whose hints were read since the last call (then cleared).
 pub(crate) fn hint_used_take() -> u16 {
     HINT_USED.with(|h| h.replace(0))
 }
@@ -541,7 +512,7 @@ impl Jit {
         // (the mapping first: a host that refuses it gets None before anything else is made)
         let cache = CodeCache::new(64 << 20)?;
         let itab = (0..1 << ITAB_BITS).map(itab_empty).collect();
-        Some(Jit { cache, state: Vec::new(), guards: Vec::new(), kept: Kept::default(), profile, itab, stops: false, hint: None, ext: Vec::new(), #[cfg(all(feature = "tier2", target_arch = "aarch64"))] t2: T2::default(), fast: Default::default(), ver_seen: None, reps: Default::default(), rep_next: None, pending: Default::default(), rep_pending: Default::default(), defer: None })
+        Some(Jit { cache, state: Vec::new(), guards: Vec::new(), kept: Kept::default(), profile, itab, stops: false, hint: None, ext: Vec::new(), fast: Default::default(), ver_seen: None, reps: Default::default(), rep_next: None, pending: Default::default(), rep_pending: Default::default(), defer: None })
     }
 
     /// The dispatch result for a block that no longer needs warmup or compilation.
@@ -560,13 +531,12 @@ impl Jit {
         entry.pc == pc && entry.body != 0
     }
 
-    /// (deep12, `Cpu::warm_apply`) Has block `id` not been compiled (nor refused) yet?
+    /// (`Cpu::warm_apply`) Has block `id` not been compiled (nor refused) yet?
     pub(crate) fn is_cold(&self, id: usize) -> bool {
         !matches!(self.state.get(id), Some(Entry::Code(..) | Entry::No))
     }
 
-
-    /// (deep12) Will `rep_entry` compile the rep loop at pc0 on its next call? (`None`: it has
+    /// Will `rep_entry` compile the rep loop at pc0 on its next call? (`None`: it has
     /// been compiled or refused.)
     pub(crate) fn rep_cold(&self, pc0: u32) -> Option<bool> {
         match self.reps.get(&pc0) {
@@ -576,7 +546,7 @@ impl Jit {
         }
     }
 
-    /// (deep12, `Cpu::warm_apply`) Compile the block at pc0 (`ops`) ahead, as `entry` would compile
+    /// (`Cpu::warm_apply`) Compile the block at pc0 (`ops`) ahead, as `entry` would compile
     /// it with the hint (`self.hint`) and fall-through blocks (`self.ext`) the caller set, but keep
     /// it aside: `entry` installs it when it compiles a block at pc0, if it would compile the same.
     /// Nothing the run sees changes now (no block's state, not the computed jumps' table). False:
@@ -599,7 +569,7 @@ impl Jit {
         true
     }
 
-    /// (deep12) `precompile` for a rep loop (`rep_entry`'s compile: no hint, no table entry).
+    /// `precompile` for a rep loop (`rep_entry`'s compile: no hint, no table entry).
     pub(crate) fn precompile_rep<B: Bus>(&mut self, pc0: u32, end: u32, ops: &[crate::BOp], swaps: &[(Fast, Fast, u8)], mem: &JitMem) -> bool {
         if self.rep_cold(pc0).is_none() || self.rep_pending.contains_key(&pc0) || self.cache.used > PENDING_ROOM {
             return false;
@@ -612,7 +582,7 @@ impl Jit {
         true
     }
 
-    /// (deep12) The unit compiled ahead at pc0, if `entry` would compile the same now: the
+    /// The unit compiled ahead at pc0, if `entry` would compile the same now: the
     /// same inputs, and the registers as the block begins (`self.hint`) the same where the code
     /// generator read them. (Its code is then what the compile would make, but for where it lies in
     /// the cache: the generator is a function of these.) Its table entries are made now.
@@ -727,7 +697,7 @@ impl Jit {
                 None
             }
             Entry::Cold(_) => {
-                // (deep12) compiled ahead from the same inputs: that
+                // compiled ahead from the same inputs: that
                 if let Some(pend) = self.rep_pending.remove(&pc0) {
                     if pend.inputs == crate::rep_inputs(ops, swaps, end) {
                         WARM_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -831,13 +801,6 @@ impl Jit {
             self.fast.insert(body as usize, skip as u32);
         }
         // a block of a region: its first tier's body goes there too
-        #[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-        if listed && whole {
-            if let Some(&(r, ad)) = self.t2.at.get(&pc0) {
-                let patched = t2_patch(body, ad);
-                self.t2.regions[r].patched.push(patched);
-            }
-        }
         if listed && (table || (0x0200_0000..0x0400_0000).contains(&pc0)) {
             match self.defer.as_mut() {
                 Some(d) => d.push((pc0, body)),
@@ -887,163 +850,8 @@ impl Jit {
         self.kept = Kept::default();
         self.fast.clear();
         self.itab.iter_mut().enumerate().for_each(|(i, e)| *e = itab_empty(i));
-        #[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-        {
-            self.t2 = T2::default();
-        }
     }
 
-    /// Compile a region (`tier2`) of the blocks `ids` (their compiled prefixes `blocks`), and
-    /// send the first tier's entries to those blocks into it. False: it did not compile.
-    #[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-    pub(crate) fn t2_install<B: Bus>(&mut self, blocks: &[tier2::RBlock], ids: &[usize], swaps: &tier2::Swaps, mem: &JitMem) -> bool {
-        let t0 = std::time::Instant::now();
-        let code = tier2::compile::<B>(blocks, swaps, mem);
-        tier2::STATS[9].fetch_add(t0.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
-        let Some(code) = code else { return false };
-        let Some(f) = self.cache.write(&code.bytes) else { return false };
-        if let Some(m) = std::env::var_os("FM1_JIT_MAP") {
-            use std::io::Write;
-            if let Ok(mut m) = std::fs::OpenOptions::new().create(true).append(true).open(m) {
-                let hex: String = code.bytes.iter().map(|b| format!("{b:02x}")).collect();
-                let _ = writeln!(m, "{:x} {:x} T2-{:08x} 0 {hex} Region {} 0 0", f as usize, code.bytes.len(), blocks[0].pc, blocks.len());
-            }
-        }
-        let r = self.t2.regions.len();
-        let stale = &*self.t2.stale as *const u32 as u64;
-        let mut region = T2Region { pcs: Vec::new(), patched: Vec::new(), guards: code.guards };
-        // (the regions ask h_pair themselves after a pair: no irq to make known before them)
-        let pairs = false;
-        for (k, blk) in blocks.iter().enumerate() {
-            let Some(ad) = self.t2_adapter::<B>(f, k as u32, blk.pc, r, stale, pairs) else { return false };
-            self.t2.at.insert(blk.pc, (r, ad));
-            region.pcs.push(blk.pc);
-            if let Some(body) = ids.get(k).and_then(|&id| self.body(id)) {
-                region.patched.push(t2_patch(body, ad));
-            }
-        }
-        self.t2.regions.push(region);
-        true
-    }
-
-    /// A region found stale (`T2::stale`): its entries go back to the first tier.
-    #[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-    pub(crate) fn t2_drop_stale(&mut self) {
-        let r = std::mem::take(&mut *self.t2.stale) as usize;
-        if r == 0 || r > self.t2.regions.len() {
-            return;
-        }
-        let region = &mut self.t2.regions[r - 1];
-        for (site, word) in region.patched.drain(..) {
-            // SAFETY: a body of this cache, patched by `t2_patch`
-            unsafe { write_word(site, word) };
-        }
-        for pc in std::mem::take(&mut region.pcs) {
-            if self.t2.at.get(&pc).is_some_and(|e| e.0 == r - 1) {
-                self.t2.at.remove(&pc);
-            }
-        }
-    }
-
-    /// Is pc in a region?
-    #[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-    pub(crate) fn t2_has(&self, pc: u32) -> bool {
-        self.t2.at.contains_key(&pc)
-    }
-
-    /// The way from the first tier into region function f at its block k (at pc): called with
-    /// the first tier's registers (the guest's all in memory, as at any body's entry); then on
-    /// at the pc it left with, through the computed jumps' table, else back to Rust.
-    #[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-    fn t2_adapter<B: Bus>(&mut self, f: *const u8, k: u32, pc: u32, region: usize, stale: u64, pairs: bool) -> Option<*const u8> {
-        let mut a = Asm::new();
-        if pairs {
-            let known = a.label();
-            a.ldr(9, CTX, OFF_BRK + 4);
-            a.cmp_imm(9, 2);
-            a.b_cond(AC::Ne, known);
-            a.mov_x(0, CTX);
-            a.mov64(9, h_irq::<B> as *const () as u64);
-            a.blr(9);
-            a.bind(known);
-        }
-        a.mov_x(0, CPU);
-        a.mov_x(1, CTX);
-        a.mov_x(2, RAM);
-        a.mov_x(3, XIP);
-        a.mov(4, DONE);
-        a.ldr(5, SP, LIMIT_SLOT);
-        a.mov32(6, k);
-        a.mov64(9, f as u64);
-        a.blr(9);
-        let (st, back) = (a.label(), a.label());
-        a.cmn_imm(0, 1);
-        a.b_cond(AC::Eq, st);
-        // nothing done (the block did not fit the limit): back to Rust, as the first tier's
-        // body would leave (else the table would bring it straight back here)
-        a.cmp(0, DONE);
-        a.b_cond(AC::Eq, back);
-        a.mov(DONE, 0);
-        a.ldr(12, CPU, off_pc());
-        a.ldr(9, CTX, OFF_BRK);
-        a.cbnz(9, back);
-        // (stopped after a pair with an interrupt pending: back to Rust, which takes it)
-        a.ldr(9, CTX, std::mem::offset_of!(Ctx, stop) as u32);
-        a.cbnz(9, back);
-        a.ubfx(10, 12, 1, ITAB_BITS);
-        a.mov64(11, self.itab.as_ptr() as u64);
-        a.add_x_lsl(11, 11, 10, 4);
-        a.ldr(13, 11, 0);
-        a.cmp(13, 12);
-        a.b_cond(AC::Ne, back);
-        a.ldr_x(9, 11, 8);
-        a.br(9);
-        // stale: nothing done, back at this block's pc, and the region dropped
-        a.bind(st);
-        a.mov64(10, stale);
-        a.mov32(9, region as u32 + 1);
-        a.str(9, 10, 0);
-        a.mov32(12, pc);
-        a.str(12, CPU, off_pc());
-        a.bind(back);
-        a.mov(0, DONE);
-        a.ldp(LIMIT, 28, SP, 80);
-        a.ldp(25, DONE, SP, 64);
-        a.ldp(KEEP, KEEP2, SP, 48);
-        a.ldp(RAM, XIP, SP, 32);
-        a.ldp(CPU, CTX, SP, 16);
-        a.ldp_post(29, 30, SP, FRAME);
-        a.ret();
-        let bytes: Vec<u8> = a.finish().iter().flat_map(|w| w.to_le_bytes()).collect();
-        self.cache.write(&bytes)
-    }
-}
-
-/// Patch a first-tier body's first instruction into a branch to `to`; gives it and its word.
-#[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-fn t2_patch(body: *const u8, to: *const u8) -> (*mut u32, u32) {
-    let site = body as *mut u32;
-    // SAFETY: body is a compiled body of this cache
-    let word = unsafe { site.read_volatile() };
-    unsafe { link(site as *mut u64, to) };
-    (site, word)
-}
-
-/// Write one instruction word of the code cache.
-#[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-unsafe fn write_word(site: *mut u32, word: u32) {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        pthread_jit_write_protect_np(0);
-        site.write_volatile(word);
-        pthread_jit_write_protect_np(1);
-        sys_icache_invalidate(site as *mut c_void, 4);
-    }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    unsafe {
-        site.write_volatile(word);
-        flush_icache(site as *const u8, 4);
-    }
 }
 
 /// Link a chain exit (`Ctx::slot`, as `run` returned it) to `body`, the compiled block it leads
@@ -1239,7 +1047,7 @@ fn h_op<B: Bus, const PROF: bool>(ctx: *mut Ctx, op: *const Fast, idx: u32, next
 }
 
 code_abi! {
-/// (deep14) What `h_op` does around the op it runs, for an op compiled inline that was one of
+/// What `h_op` does around the op it runs, for an op compiled inline that was one of
 /// its (route 27): the clock brought to instruction `idx`, then a break if the next tick is due
 /// or a code word was written (and the stretch's I/O mark, as `h_op` sets it).
 fn h_due<B: Bus>(ctx: *mut Ctx, idx: u32) {
@@ -1325,19 +1133,6 @@ fn h_pair<B: Bus>(ctx: *mut Ctx) -> u32 {
 }
 }
 
-code_abi! {
-/// Before a region of the second tier with swapped pairs: `Ctx::irq` made known (it calls no
-/// helper, so it stays known in there); inside a then-part or rep loop a pair does not stop.
-#[cfg(all(feature = "tier2", target_arch = "aarch64"))]
-fn h_irq<B: Bus>(ctx: *mut Ctx) -> u32 {
-    // SAFETY: as h_read.
-    let ctx = unsafe { &mut *ctx };
-    let bus = unsafe { &mut *(ctx.bus as *mut B) };
-    ctx.irq = if ctx.inside != 0 { 0 } else { bus.irq_pending() as u32 };
-    0
-}
-}
-
 /// FM1_LOOP_BUDGET (default off; 1 on, as the TrimUI Brick port has it): a chain forward goes into its target past the target's
 /// limit check, so the limit is checked where code loops back (a backward chain, a computed
 /// jump, an entry from Rust): every loop passes one. A call may overrun its limit by the
@@ -1357,7 +1152,7 @@ pub(crate) fn ram_guards() -> bool {
 /// RAM guards on whatever FM1_RAM_GUARD says: the tests of the guards themselves set it.
 pub(crate) static FORCE_GUARDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// (deep10, for a front end's log; no effect on the run) Of every core in the process: bodies
+/// (for a front end's log; no effect on the run) Of every core in the process: bodies
 /// compiled, the ns that took, and the times all compiled code of a core was dropped (`Jit::reset`).
 pub static COMPILE_STATS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
@@ -1537,10 +1332,10 @@ struct Gen<'a> {
     known_ok: u16,
     /// `B::jit_mmio` of the bus compiled for
     mmio: fn(u32, bool) -> Option<(u32, u32)>,
-    /// (hle1) `B::jit_t4` and `B::jit_mmio_ptr`: loads compiled code makes itself (`take_mmio`)
+    /// `B::jit_t4` and `B::jit_mmio_ptr`: loads compiled code makes itself (`take_mmio`)
     t4: Option<crate::JitT4>,
     mmio_ptr: fn(u32) -> Option<u32>,
-    /// (deep14) `B::jit_stretch_inline`, or no runner's stops compiled: route 27 and the second
+    /// `B::jit_stretch_inline`, or no runner's stops compiled: route 27 and the second
     /// RAM inline
     inline_ok: bool,
     /// compiling a rep block's body (`Jit::rep_entry`): the rep's end. Going on there (falling
@@ -1712,8 +1507,8 @@ fn off_sp() -> u32 {
 fn off_rets() -> u32 {
     std::mem::offset_of!(Cpu, rets) as u32
 }
-/// A runner's stop is set (`Cpu::stop_pc`): this access may have reached a peripheral. (deep11:
-/// asked after the access, and of the bus, `Bus::stretch_io`: by default always, as before.)
+/// A runner's stop is set (`Cpu::stop_pc`): this access may have reached a peripheral
+/// (asked after the access, and of the bus, `Bus::stretch_io`: by default always, as before.)
 fn stop_io<B: Bus>(ctx: &mut Ctx, bus: &mut B) {
     // SAFETY: ctx.cpu is the live Cpu `run` was given.
     let cpu = unsafe { &mut *ctx.cpu };
@@ -2433,7 +2228,7 @@ impl Gen<'_> {
             return None;
         }
         if !store {
-            // (hle1) TIMER4's count computed, a plain word loaded through the bus's pointer
+            // TIMER4's count computed, a plain word loaded through the bus's pointer
             if self.t4.is_some_and(|t| t.addr == a) {
                 return Some((a, 0, MMIO_T4));
             }
@@ -2513,7 +2308,7 @@ impl Gen<'_> {
                 self.a.mov(0, c.addr);
             }
             if let Some((a, off, clear)) = c.mmio.filter(|m| m.2 == MMIO_T4 || m.2 == MMIO_PTR) {
-                // (hle1) as below, strictly inside the call's limit; else the helper
+                // as below, strictly inside the call's limit; else the helper
                 let other = self.a.label();
                 self.a.mov32(2, a);
                 self.a.cmp(0, 2);
@@ -2693,7 +2488,7 @@ impl Gen<'_> {
         self.probe_copy = probe_copy;
     }
 
-    /// (deep14) A slow access's try at the second RAM (`JitMem::ram2`), before the bus: the
+    /// A slow access's try at the second RAM (`JitMem::ram2`), before the bus: the
     /// guest address in w0, a store's value in its register; inside, the access itself and on at
     /// `done`, else on below (to the bus). As the Soc does it there: a word at any offset whose
     /// four bytes lie inside, a halfword at the address & !1, a byte (a halfword's or a byte's
@@ -3647,7 +3442,7 @@ fn emit_op_in<B: Bus>(g: &mut Gen, fast: Fast, idx: u32, next_pc: u32, profile: 
             }
             g.pair_out(lo, 0);
         }
-        // (deep14) `{rets, rN..rB} = [sp++]` (exec_raw's route 27, a function's epilogue): PopPc's
+        // `{rets, rN..rB} = [sp++]` (exec_raw's route 27, a function's epilogue): PopPc's
         // loads, the top slot into rets (masked) instead of the pc; sp in KEEP through the op, as
         // PushRets, and kept in `SPC` after it
         Fast::Raw { route: 27, raw } if g.inline_ok => {
@@ -5127,7 +4922,7 @@ mod tests {
             Fast::SetIe { on: false }, Fast::SetIe { on: true }, Fast::IcfgRd { d: 3 }, Fast::IcfgWr { s: 4 }, Fast::PsrRd { d: 3 }]);
         // (route 22: rev8, rev16, revs inline, popcnt through the executor; into another and the same register)
         for form in 0..4u32 { for d in [0u32, 1] { cases.push(Fast::Raw { route: 22, raw: d << 28 | 1 << 24 | form << 22 | 0xe070 }); } }
-        // (deep14: route 27, `{rets, rN..rB} = [sp++]`, inline)
+        // (route 27, `{rets, rN..rB} = [sp++]`, inline)
         for n in [0u32, 2, 3, 4, 7, 15] { cases.push(Fast::Raw { route: 27, raw: 0x0430 | n }); }
         let mut jit = Jit::new(false).unwrap();
         for (j, mut fast) in cases.into_iter().enumerate() {

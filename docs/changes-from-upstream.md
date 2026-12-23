@@ -38,7 +38,7 @@ own. Engine-only and Brick-only work is marked no.
 | C2 | Interrupt window only when an interrupt can be taken | fm1-core | yes | yes |
 | C3 | More micro-ops (`idle`, sp moves, `rep`, `testset`, …), special registers by index | fm1-core | yes | yes |
 | C4 | `rep` loops compiled | fm1-core | yes | yes |
-| C5 | JIT speedups (pinning, hot/cold layout, cold paths, longer units, loops in code, …) | fm1-core | mostly; `FM1_LOOP_BUDGET` is not | yes, as small PRs; tier 2 no |
+| C5 | JIT speedups (pinning, hot/cold layout, cold paths, longer units, loops in code, …) | fm1-core | mostly; `FM1_LOOP_BUDGET` is not | yes, as small PRs |
 | C6 | AArch64 assembler additions; constants without literal pool | fm1-core | yes | yes |
 | C7 | Inline TIMER4, P33 and SRAM2 in compiled code | fm1-core, fm1-soc | yes | yes |
 | C8 | Stretch hooks for a threaded bus | fm1-core | yes | with S4 only |
@@ -145,7 +145,7 @@ A grep of `crates/` for the removed names finds nothing.
 
 ### C5. JIT speedups
 
-Upstream code changed in `jit.rs`; the experimental second tier is new (`jit/`).
+Upstream code changed in `jit.rs`. (An experimental second tier stayed in the lab; its hooks are removed.)
 
 | Change | Switch (default) | Measured | Exact |
 |---|---|---|---|
@@ -157,7 +157,6 @@ Upstream code changed in `jit.rs`; the experimental second tier is new (`jit/`).
 | The run's limit checked at loop edges only | `FM1_LOOP_BUDGET` (off; the Brick port turns it on) | not measured alone | **no**: an event can come up to one forward path late |
 | RAM guards optional: compiled RAM code dropped on a code-word write instead | `FM1_RAM_GUARD` (off) | see C6 | yes |
 | C flag not computed when dead | — | not measured alone | yes |
-| Second JIT tier, sampled | `FM1_TIER2` (off; Cargo feature `tier2`) | experimental | — |
 
 - **Why.** On the Brick, fm1-emu's JIT ran SHRUB at 0.117× real time at the start of the work
   (an older fm1-emu commit). Profiles showed about half of the main thread's cycles waiting on
@@ -165,7 +164,7 @@ Upstream code changed in `jit.rs`; the experimental second tier is new (`jit/`).
 - **Note.** The doc comment on `FM1_JIT_PIN` still says the default is "none"; the code pins
   r0–r7 by default on AArch64.
 - **PR candidate: yes, as separate small PRs.** `FM1_LOOP_BUDGET` changes timing and should be
-  opt-in upstream. Tier 2 is experimental: no.
+  opt-in upstream.
 
 ### C6. AArch64 assembler additions
 

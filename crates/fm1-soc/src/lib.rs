@@ -325,14 +325,14 @@ pub struct Soc {
     /// Plain SFR words: the aligned ones below `SFR_LO_END` in an array (the GPIO and clock
     /// windows, written at every port write), the rest in the map.
     sfr_lo: Vec<u32>,
-    /// (hle1) `sfr_lo`'s data as compiled code loads it (`Bus::jit_mmio_ptr`; set by `jit_mem`)
+    /// `sfr_lo`'s data as compiled code loads it (`Bus::jit_mmio_ptr`; set by `jit_mem`)
     sfr_lo_addr: usize,
-    /// (M2d) 1 while compiled code may do a store to GPIO port A's output word itself
+    /// 1 while compiled code may do a store to GPIO port A's output word itself
     /// (`Soc::jit_gpio_a`): the FM-1's panel, and no FM1_GPIO_TRACE count to keep
     pub gpio_fast: u32,
-    /// (M2d) Counts changes to what the XIP window shows (the image and, past it, the flash
+    /// Counts changes to what the XIP window shows (the image and, past it, the flash
     /// chip): `sync_xip` after an erase or program, `sfc_reread`. `xip_dirty`: the window
-    /// offsets changed since a copy (fm1-eng's read-only mapping) last took them.
+    /// offsets changed since a copy (an external engine's read-only mapping) last took them.
     pub xip_gen: u32,
     pub xip_dirty: Option<(usize, usize)>,
     sfr: std::collections::HashMap<u32, u32, std::hash::BuildHasherDefault<AddrHasher>>,
@@ -374,7 +374,7 @@ pub struct Soc {
     /// and a surviving core 0 would hide. `--cpu1-survives` in the runners, `fm1_cpu1_survives`
     /// for a page.
     pub cpu1_survives: bool,
-    /// (deep12) a warm list is recorded (`Machine::warm_record`): a core 1 released from now on
+    /// a warm list is recorded (`Machine::warm_record`): a core 1 released from now on
     /// records too
     pub warm_rec: bool,
     /// core 1 stopped on a fault (`cpu1_survives`): held until a chip reset; the message says
@@ -1236,7 +1236,7 @@ impl Bus for Soc {
         if self.periph.any_pending() {
             self.periph.next_due = 0;
         }
-        // (deep6) the interrupt was taken out of a remembered wait round (`machine::LoopSkip`):
+        // the interrupt was taken out of a remembered wait round (`machine::LoopSkip`):
         // the run loop looks where the handler returns, and skips the wait from there
         if depth == 0 && self.loop_skip.watch {
             self.loop_skip.watch = false;
@@ -1360,7 +1360,7 @@ impl Bus for Soc {
             xip: self.xip.as_ptr(),
             xip_base: XIP_BASE,
             xip_len: self.xip.len() as u32,
-            // (deep14) SRAM2: plain memory, never marked as code (`code_mark` marks `ram` only)
+            // SRAM2: plain memory, never marked as code (`code_mark` marks `ram` only)
             ram2: if sram2_inline() { self.sram2.as_mut_ptr() } else { std::ptr::null_mut() },
             ram2_base: SRAM2_BASE,
             ram2_len: if sram2_inline() { self.sram2.len() as u32 } else { 0 },
@@ -1513,14 +1513,14 @@ impl Bus for Soc {
     }
 }
 
-/// (deep14) FM1_SRAM2_INLINE (default on; 0 off): compiled code reads and writes SRAM2 itself
+/// FM1_SRAM2_INLINE (default on; 0 off): compiled code reads and writes SRAM2 itself
 /// (`JitMem::ram2`), and the core-1 worker's bus too (`par::ParBus`), instead of through the bus.
 pub(crate) fn sram2_inline() -> bool {
     static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("FM1_SRAM2_INLINE").map_or(true, |v| v != "0"));
     *ON
 }
 
-/// (M2d) Where compiled code finds what a store to GPIO port A's output word (0x50000) changes,
+/// Where compiled code finds what a store to GPIO port A's output word (0x50000) changes,
 /// for a store it makes itself (`Soc::jit_gpio_a`). Offsets in bytes; `fast`, `periph` and
 /// `sfr_ptr` from the Soc, `pa_out` and `sr_shift` from the Periph.
 #[derive(Clone, Copy, Debug)]
@@ -1538,7 +1538,7 @@ pub struct JitGpioA {
     pub ph_out: u32,
 }
 
-/// (M2d) Where compiled code finds P33's port (`Soc::jit_p33`): offsets from the Soc (`p33`) and
+/// Where compiled code finds P33's port (`Soc::jit_p33`): offsets from the Soc (`p33`) and
 /// from the P33 (the rest; `regs` is the pointer to its register bank).
 #[derive(Clone, Copy, Debug)]
 pub struct JitP33 {
@@ -1552,7 +1552,7 @@ pub struct JitP33 {
 }
 
 impl Soc {
-    /// (M2d, FM1_JIT_GPIO, default on; 0 off) A store to GPIO port A's output word made by
+    /// (FM1_JIT_GPIO, default on; 0 off) A store to GPIO port A's output word made by
     /// compiled code itself, where it changes nothing timed and nothing the matrix shows: the
     /// LED lines (PA9, PA10) unchanged and no RCLK (PA1) rising edge. It writes the port's word
     /// (`Periph::pa_out` and the SFR word) and clocks SER (PA4) into the shift register on an
@@ -1576,7 +1576,7 @@ impl Soc {
         })
     }
 
-    /// (M2d, FM1_JIT_P33, default on; 0 off) P33's CON written by compiled code itself: a
+    /// (FM1_JIT_P33, default on; 0 off) P33's CON written by compiled code itself: a
     /// deselect, a select without a transfer, and the transfers that only shift a command, an
     /// address or a register read (`P33::write`'s steps 0, 1, a read at 2, and past 2). A
     /// register write (step 2 of a write command: it may feed the watchdog or reset the chip)
@@ -1590,7 +1590,7 @@ impl Soc {
         Some(JitP33 { p33: u32::try_from(std::mem::offset_of!(Soc, p33)).ok()?, ..l })
     }
 
-    /// (M2d, FM1_JIT_SFR, default on; 0 off) Word ranges [lo, hi) whose aligned loads only read
+    /// (FM1_JIT_SFR, default on; 0 off) Word ranges [lo, hi) whose aligned loads only read
     /// the SFR word kept for them (`sfr_lo`, through `sfr_lo_addr`), but for one word in each
     /// (`except`, 0 for none): JL_ANA but its DAC trim measurement, and GPIO port H's output word. With the offset of the
     /// pointer.
@@ -1604,7 +1604,7 @@ impl Soc {
         Some((u32::try_from(std::mem::offset_of!(Soc, sfr_lo_addr)).ok()?, vec![(0x11900, 0x11a00, 0x11978), (0x501c0, 0x501c4, 0)]))
     }
 
-    /// (M2d, FM1_JIT_SFR as `jit_sfr_plain`) The USB controller's CON1 (0x11804) read by
+    /// (FM1_JIT_SFR as `jit_sfr_plain`) The USB controller's CON1 (0x11804) read by
     /// compiled code without a cable (the SIE off: CON1 as written, no done bit or data, as
     /// `Usb::read`): (offset of the Usb from the Soc, of `cable`, of `con1` from the Usb).
     pub fn jit_usb() -> Option<(u32, u32, u32)> {
@@ -1613,7 +1613,7 @@ impl Soc {
         Some((u32::try_from(std::mem::offset_of!(Soc, usb)).ok()?, cable, con1))
     }
 
-    /// (M2d, FM1_JIT_ADC, default on; 0 off) The FM-1's SARADC in compiled code (while
+    /// (FM1_JIT_ADC, default on; 0 off) The FM-1's SARADC in compiled code (while
     /// `gpio_fast`: the FM-1's board, whose conversions are instant): reads of CON (its done
     /// bit) and RES, and CON's writes that `Periph::write` answers without the clock or the
     /// matrix: no bit 6; an acknowledge (bit 6 without 4) while IRQ 24 is off; a conversion of
@@ -1634,7 +1634,7 @@ impl Soc {
     }
 }
 
-/// (M2d) Where compiled code finds the SARADC (`Soc::jit_adc`): `fast`, `periph` from the Soc,
+/// Where compiled code finds the SARADC (`Soc::jit_adc`): `fast`, `periph` from the Soc,
 /// the rest from the Periph (`con` u32, `value` [u16; 16], `done` and `irq` bool, `sample` u16).
 #[derive(Clone, Copy, Debug)]
 pub struct JitAdc {

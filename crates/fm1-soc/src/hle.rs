@@ -1,4 +1,4 @@
-//! High-level emulation of the FM-1's slow peripherals (hle1, docs/changes-from-upstream.md).
+//! High-level emulation of the FM-1's slow peripherals (docs/core-speedups.md, S1).
 //!
 //! The exact model times the LCD's SPI1 DMA at its 12 MHz wire speed and the key matrix's
 //! SPI2-driven column scan at its hardware pace (~49 kHz of interrupts). Firmwares spend that
