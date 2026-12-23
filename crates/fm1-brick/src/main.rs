@@ -5891,6 +5891,11 @@ impl Controls {
                 }
             })
         };
+        // (the first draw puts the whole base down, so all of it goes to the screen: the texture
+        // starts empty)
+        if first {
+            grow((0, 0, SCREEN_W as i32, SCREEN_H as i32));
+        }
         let Some(base) = self.pbase.take() else { return None };
         // a control's place with room for its highlight; places overlap, so a control next to
         // one put back to the base is drawn again too
@@ -6354,6 +6359,8 @@ fn run_live(
                         let surf = Surf::new(SCREEN_W as usize, SCREEN_H as usize);
                         let tex = creator.create_texture_streaming(PixelFormatEnum::RGBA32, SCREEN_W, SCREEN_H).map_err(|error| error.to_string())?;
                         panel = Some((surf, tex));
+                        // (a new texture is empty: the next draw is a whole one)
+                        ctl.psig.clear();
                     }
                     if let Some((surf, tex)) = panel.as_mut() {
                         if let Some((x, y, w, h)) = ctl.draw_panel(surf).filter(|r| r.2 > 0 && r.3 > 0) {
