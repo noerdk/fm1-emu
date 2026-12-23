@@ -14,7 +14,26 @@ The design follows four rules:
   the FM-1's "hold one button, press another" combinations work.
 - **The screen shows what the next press does.**
 
-## While a firmware runs
+## The panel (default screen)
+
+By default the screen shows the FM-1's front panel around the LCD, and you play it with a
+highlight instead of a button map. Down the left are MASTER, SELECT, PRESETS and ALGORITHM, with
+OCT − / + below them. Along the top are KNOB1–4, under them the 12 buttons (FX SCL ENV LFO /
+EDIT GLO HOME SAVE / ARP SEQ PLAY REC), and the 27 keys (F3–G5) are along the bottom.
+
+| Brick button | On the panel |
+| --- | --- |
+| D-pad | move the highlight |
+| A | press the highlighted button or key (held while A is held); on a knob, grab it: the D-pad then turns it until A is pressed again |
+| B | hold the highlighted button or key down until B is pressed on it again (shown in amber) |
+| X / Y | turn the highlighted knob − / + |
+
+Held presses repeat after 0.32 s. Everything else (L1 / R1, START, SELECT, the sticks and the L2 /
+R2 layers below) works as without the panel; tapping L2 also lets go of everything held with B.
+The port menu's "Screen: PANEL / BIG LCD" row switches to the large LCD with the button map below,
+and `FM1_PANEL=0` starts with the large LCD.
+
+## While a firmware runs (big LCD)
 
 Three layers on two shoulder buttons. Nothing held is PLAY.
 

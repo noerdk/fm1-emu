@@ -4419,7 +4419,7 @@ enum Screen {
     Edit(Edit),
 }
 
-const MENU_ROWS: usize = 6;
+const MENU_ROWS: usize = 7;
 
 /// (u1) A stick as a rate encoder: the axis that left the dead zone first owns the gesture until
 /// the stick is back in the middle; clicks are counted up at a rate that grows with deflection.
@@ -4493,6 +4493,26 @@ struct Controls {
     prof: Profile,
     file: ProfileFile,
     edit_note: String,
+    /// (p6) the FM-1's panel drawn around a smaller LCD, worked with a highlight (`Panel`)
+    panel: bool,
+    /// the highlighted control (`panel_ctls`), whether its knob is grabbed (the D-pad turns it)
+    cur: usize,
+    grab: bool,
+    /// note keys B holds down (bit k: KEY0 + k)
+    kheld: u32,
+    /// a panel move or turn that repeats while its button is held: when next, how often
+    prep: Option<(Pad, Instant, u32)>,
+    /// the panel's parts that never change, and what each control and line showed when drawn
+    pbase: Option<Surf>,
+    psig: Vec<u64>,
+}
+
+/// (p6) The panel or the big LCD, kept from one firmware to the next (FM1_PANEL=0: the big LCD
+/// first).
+static PANEL: std::sync::OnceLock<AtomicBool> = std::sync::OnceLock::new();
+
+fn panel_flag() -> &'static AtomicBool {
+    PANEL.get_or_init(|| AtomicBool::new(std::env::var("FM1_PANEL").map_or(true, |v| v != "0")))
 }
 
 /// (u1) The mode kept from one firmware to the next where there is no slider.
@@ -4536,6 +4556,14 @@ impl Controls {
             prof,
             file,
             edit_note: String::new(),
+            panel: panel_flag().load(Ordering::Relaxed),
+            // (MASTER's neighbour SELECT first: the knob most firmwares browse with)
+            cur: 1,
+            grab: false,
+            kheld: 0,
+            prep: None,
+            pbase: None,
+            psig: Vec::new(),
         }
     }
 
@@ -4584,6 +4612,8 @@ impl Controls {
     fn turn(&mut self, enc: u8, clicks: i32, out: &mut Vec<Action>) {
         self.sent[enc as usize] += clicks;
         out.push(Action::Enc { enc, clicks });
+        // (p6) the panel's pointer turns with it
+        self.dirty |= self.panel;
         if (2..=5).contains(&enc) {
             let k = enc as usize - 2;
             // (the column only when the bar changes: a stick turns up to 40 times a second)
@@ -4648,10 +4678,17 @@ impl Controls {
             if self.rep.is_some_and(|r| r.0 == pad) {
                 self.rep = None;
             }
+            if self.prep.is_some_and(|r| r.0 == pad) {
+                self.prep = None;
+            }
+            self.dirty |= self.panel;
             return;
         }
         self.touched();
         let layer = self.layer();
+        if self.panel && matches!(layer, Layer::Play | Layer::Navigate) && matches!(pad, Pad::Up | Pad::Down | Pad::Left | Pad::Right | Pad::A | Pad::B | Pad::X | Pad::Y) {
+            return self.panel_input(pad, now, out);
+        }
         // (the port menu without a MENU button, or where the system keeps that button)
         if layer == Layer::Keys && pad == Pad::Start {
             return self.open_menu();
@@ -4740,6 +4777,10 @@ impl Controls {
         for id in (0..14).filter(|id| latched >> id & 1 != 0) {
             self.release(id, out);
         }
+        let keys = std::mem::take(&mut self.kheld);
+        for k in (0..NKEYS).filter(|k| keys >> k & 1 != 0) {
+            self.release(KEY0 + k, out);
+        }
         self.dirty = true;
     }
 
@@ -4824,6 +4865,7 @@ impl Controls {
             }
         }
         self.sticks(dt, axes, out);
+        self.panel_tick(now, out);
         let Some((pad, at, n)) = self.rep else { return };
         if now < at {
             return;
@@ -4930,8 +4972,13 @@ impl Controls {
                     0 => self.screen = Screen::Help(self.layer() as usize),
                     1 => self.open_editor(),
                     2 => self.set_mode(!self.navigate, "the port menu"),
-                    3 => self.leave = Some(false),
-                    4 => self.leave = Some(true),
+                    3 => {
+                        (self.panel, self.grab, self.prep) = (!self.panel, false, None);
+                        panel_flag().store(self.panel, Ordering::Relaxed);
+                        eprintln!("Controls: {}", if self.panel { "panel" } else { "big LCD" });
+                    }
+                    4 => self.leave = Some(false),
+                    5 => self.leave = Some(true),
                     _ => self.screen = Screen::Live,
                 },
                 Pad::F1 => self.leave = Some(false),
@@ -5489,6 +5536,7 @@ impl Controls {
                     "Help: what the buttons do".to_string(),
                     "Customize buttons".into(),
                     format!("Mode: {}", if self.navigate { "NAVIGATE (A enter, B back)" } else { "PLAY (face buttons play notes)" }),
+                    format!("Screen: {}", if self.panel { "PANEL (the FM-1's controls around the LCD)" } else { "BIG LCD (controls on the buttons)" }),
                     "Back to the firmwares (saves first)".into(),
                     "Quit FM-1 (saves first)".into(),
                     "Close".into(),
@@ -5601,6 +5649,448 @@ impl Controls {
             _ => "up/down  A or < > change  B done",
         };
         s.text(16, 746, 2, FG, keys);
+    }
+}
+
+// ---- (p6) the panel: the FM-1's controls drawn around the LCD, worked with a highlight ----
+
+/// Where the LCD is in panel view: 2x, at the top in the middle.
+const PANEL_LCD: (i32, i32, u32) = (272, 12, 480);
+
+/// A control on the panel.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum PCtl {
+    /// an encoder (matrix encoder number)
+    Enc(u8),
+    /// the MASTER pot
+    Pot,
+    /// one of the 14 buttons (matrix id)
+    Btn(u8),
+    /// a note key, 0 = F3 .. 26 = G5
+    Key(u8),
+}
+
+/// The panel's controls and where they are (x, y, w, h), laid out as on the FM-1: MASTER, SELECT,
+/// PRESETS, ALGORITHM and OCT-/OCT+ left of the screen, KNOB1-4 and the 12 buttons right of it,
+/// the 27 keys under it (black keys in the upper row).
+fn panel_ctls() -> &'static [(PCtl, i32, i32, i32, i32)] {
+    static CTLS: std::sync::OnceLock<Vec<(PCtl, i32, i32, i32, i32)>> = std::sync::OnceLock::new();
+    CTLS.get_or_init(|| {
+        let mut v = Vec::new();
+        let r = 44;
+        for (c, cx, cy) in [(PCtl::Pot, 72, 92), (PCtl::Enc(ENC_SELECT), 196, 92), (PCtl::Enc(ENC_PRESETS), 72, 236), (PCtl::Enc(1), 196, 236)] {
+            v.push((c, cx - r, cy - r, 2 * r, 2 * r));
+        }
+        v.push((PCtl::Btn(0), 16, 330, 108, 52));
+        v.push((PCtl::Btn(1), 140, 330, 108, 52));
+        for k in 0..4 {
+            let cx = 796 + k * 64;
+            v.push((PCtl::Enc(2 + k as u8), cx - 28, 62, 56, 56));
+        }
+        let rows: [[u8; 4]; 3] = [[2, 3, 4, 5], [6, 7, 8, 9], [10, 11, 12, 13]];
+        for (ri, row) in rows.iter().enumerate() {
+            for (i, &id) in row.iter().enumerate() {
+                v.push((PCtl::Btn(id), 768 + i as i32 * 64, 150 + ri as i32 * 76, 58, 62));
+            }
+        }
+        // F3..G5: white keys F G A B C D E F G A B C D E F G, black keys over the gaps
+        let whites = [0u8, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26];
+        let (kw, gap, x0) = (59, 4, 8);
+        for (i, &n) in whites.iter().enumerate() {
+            v.push((PCtl::Key(n), x0 + i as i32 * (kw + gap), 606, kw, 96));
+        }
+        for (n, after) in [(1u8, 0), (3, 1), (5, 2), (8, 4), (10, 5), (13, 7), (15, 8), (17, 9), (20, 11), (22, 12), (25, 14)] {
+            let cx = x0 + (after + 1) * (kw + gap) - gap / 2;
+            v.push((PCtl::Key(n), cx - kw / 2, 512, kw, 86));
+        }
+        v
+    })
+}
+
+impl PCtl {
+    fn turns(self) -> bool {
+        matches!(self, PCtl::Enc(_) | PCtl::Pot)
+    }
+
+    fn name(self) -> String {
+        match self {
+            PCtl::Enc(e) => ENC_NAMES[e as usize].to_string(),
+            PCtl::Pot => "MASTER".into(),
+            PCtl::Btn(id) => BUTTONS[id as usize].to_string(),
+            PCtl::Key(k) => key_name(k),
+        }
+    }
+}
+
+impl Controls {
+    /// D-pad, A, B, X and Y with nothing held, in panel view.
+    fn panel_input(&mut self, pad: Pad, now: Instant, out: &mut Vec<Action>) {
+        let (c, ..) = panel_ctls()[self.cur];
+        self.dirty = true;
+        match pad {
+            Pad::Up | Pad::Down | Pad::Left | Pad::Right if self.grab && c.turns() => {
+                let sign = if matches!(pad, Pad::Up | Pad::Right) { 1 } else { -1 };
+                self.panel_turn(c, sign, out);
+                self.prep = Some((pad, now + Duration::from_millis(320), 0));
+            }
+            Pad::Up | Pad::Down | Pad::Left | Pad::Right => {
+                self.panel_move(pad);
+                self.prep = Some((pad, now + Duration::from_millis(320), 0));
+            }
+            Pad::X | Pad::Y if c.turns() => {
+                self.panel_turn(c, if pad == Pad::Y { 1 } else { -1 }, out);
+                self.prep = Some((pad, now + Duration::from_millis(320), 0));
+            }
+            Pad::A => match c {
+                PCtl::Enc(_) | PCtl::Pot => self.grab = !self.grab,
+                PCtl::Btn(id) => {
+                    if id == REC {
+                        self.rec = !self.rec;
+                    }
+                    if self.latched & 1 << id != 0 {
+                        // (pressed again: A takes the latch's hold over, letting go lets it up)
+                        self.latched &= !(1 << id);
+                        self.holds[pad as usize] = Some(id);
+                    } else {
+                        self.hold(pad, id, out);
+                    }
+                }
+                PCtl::Key(k) => {
+                    if self.kheld & 1 << k != 0 {
+                        self.kheld &= !(1 << k);
+                        self.holds[pad as usize] = Some(KEY0 + k);
+                    } else {
+                        self.hold(pad, KEY0 + k, out);
+                    }
+                }
+            },
+            Pad::B => match c {
+                PCtl::Enc(_) | PCtl::Pot => self.grab = false,
+                PCtl::Btn(id) if self.latched & 1 << id != 0 => {
+                    self.latched &= !(1 << id);
+                    self.release(id, out);
+                }
+                PCtl::Btn(id) => {
+                    self.latched |= 1 << id;
+                    self.press(id, out);
+                    eprintln!("Controls: {} held (panel)", BUTTONS[id as usize]);
+                }
+                PCtl::Key(k) if self.kheld & 1 << k != 0 => {
+                    self.kheld &= !(1 << k);
+                    self.release(KEY0 + k, out);
+                }
+                PCtl::Key(k) => {
+                    self.kheld |= 1 << k;
+                    self.press(KEY0 + k, out);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    fn panel_turn(&mut self, c: PCtl, sign: i8, out: &mut Vec<Action>) {
+        match c {
+            PCtl::Enc(e) => self.turn(e, sign as i32, out),
+            PCtl::Pot => self.step(Bind::Master(1), sign, out),
+            _ => {}
+        }
+        self.dirty = true;
+    }
+
+    /// The highlight to the nearest control in the D-pad's direction (one more nearly straight
+    /// on counts for more than one nearer).
+    fn panel_move(&mut self, pad: Pad) {
+        let ctls = panel_ctls();
+        let centre = |i: usize| {
+            let (_, x, y, w, h) = ctls[i];
+            (x + w / 2, y + h / 2)
+        };
+        let (cx, cy) = centre(self.cur);
+        let best = (0..ctls.len())
+            .filter(|&i| i != self.cur)
+            .filter_map(|i| {
+                let (x, y) = centre(i);
+                let (along, across) = match pad {
+                    Pad::Up => (cy - y, x - cx),
+                    Pad::Down => (y - cy, x - cx),
+                    Pad::Left => (cx - x, y - cy),
+                    _ => (x - cx, y - cy),
+                };
+                (along > 8).then_some((i, along + 3 * across.abs()))
+            })
+            .min_by_key(|&(_, score)| score);
+        if let Some((i, _)) = best {
+            (self.cur, self.grab) = (i, false);
+        }
+    }
+
+    /// A held panel move or turn repeats from 320 ms on (turns at the knobs' rates: `tick`).
+    fn panel_tick(&mut self, now: Instant, out: &mut Vec<Action>) {
+        let Some((pad, at, n)) = self.prep else { return };
+        if now < at {
+            return;
+        }
+        if self.held & bit(pad) == 0 || !self.panel || !matches!(self.layer(), Layer::Play | Layer::Navigate) {
+            self.prep = None;
+            return;
+        }
+        let (c, ..) = panel_ctls()[self.cur];
+        let turning = c.turns() && (self.grab || matches!(pad, Pad::X | Pad::Y));
+        if turning {
+            let sign = if matches!(pad, Pad::Up | Pad::Right | Pad::Y) { 1 } else { -1 };
+            self.panel_turn(c, sign, out);
+        } else if matches!(pad, Pad::Up | Pad::Down | Pad::Left | Pad::Right) {
+            self.panel_move(pad);
+            self.dirty = true;
+        } else {
+            self.prep = None;
+            return;
+        }
+        let gap = match (c, turning, n) {
+            (PCtl::Enc(ENC_PRESETS), true, _) => self.prof.presets_ms,
+            (_, true, 0..=4) => 100,
+            (_, true, 5..=14) => 60,
+            (_, true, _) => 33,
+            _ => 160,
+        };
+        self.prep = Some((pad, now + Duration::from_millis(gap), n + 1));
+    }
+
+    /// The panel over the whole screen (the LCD is drawn into `PANEL_LCD` after it). Only what
+    /// changed is drawn again: the parts that never change are kept in `pbase`, and a control or
+    /// a line of words is drawn again when what it shows does. Returns the rectangle that
+    /// changed, if any (x, y, w, h).
+    fn draw_panel(&mut self, s: &mut Surf) -> Option<(i32, i32, i32, i32)> {
+        let first = self.pbase.is_none() || self.psig.is_empty();
+        if self.pbase.is_none() {
+            self.pbase = Some(panel_base());
+        }
+        let n = panel_ctls().len();
+        if first {
+            if let Some(base) = &self.pbase {
+                s.px.copy_from_slice(&base.px);
+            }
+            self.psig = vec![u64::MAX; n + 3];
+        }
+        let mut sigs = Vec::with_capacity(n + 3);
+        for i in 0..n {
+            sigs.push(self.ctl_sig(i));
+        }
+        let texts = self.panel_texts();
+        for t in &texts {
+            sigs.push(hash_of(&[t as &dyn std::fmt::Debug]));
+        }
+        let mut changed: Option<(i32, i32, i32, i32)> = None;
+        let mut grow = |r: (i32, i32, i32, i32)| {
+            changed = Some(match changed {
+                None => r,
+                Some((x, y, w, h)) => {
+                    let (x0, y0) = (x.min(r.0), y.min(r.1));
+                    let (x1, y1) = ((x + w).max(r.0 + r.2), (y + h).max(r.1 + r.3));
+                    (x0, y0, x1 - x0, y1 - y0)
+                }
+            })
+        };
+        let Some(base) = self.pbase.take() else { return None };
+        // a control's place with room for its highlight; places overlap, so a control next to
+        // one put back to the base is drawn again too
+        let place = |i: usize| {
+            let (_, x, y, w, h) = panel_ctls()[i];
+            (x - 12, y - 12, w + 24, h + 24)
+        };
+        let meets = |a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)| a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
+        let redo: Vec<usize> = (0..n).filter(|&i| sigs[i] != self.psig[i]).collect();
+        for &i in &redo {
+            restore(s, &base, place(i));
+            grow(place(i));
+        }
+        for i in 0..n {
+            if redo.contains(&i) || redo.iter().any(|&j| meets(place(i), place(j))) {
+                self.draw_ctl(s, i);
+            }
+        }
+        for (k, t) in texts.iter().enumerate() {
+            if sigs[n + k] == self.psig[n + k] {
+                continue;
+            }
+            let r = PANEL_TEXT[k];
+            restore(s, &base, r);
+            draw_texts(s, k, t);
+            grow(r);
+        }
+        self.pbase = Some(base);
+        self.psig = sigs;
+        changed.map(|(x, y, w, h)| {
+            let (x0, y0) = (x.max(0), y.max(0));
+            let (x1, y1) = ((x + w).min(SCREEN_W as i32), (y + h).min(SCREEN_H as i32));
+            (x0, y0, x1 - x0, y1 - y0)
+        })
+    }
+
+    fn panel_held(&self) -> bool {
+        !matches!(self.layer(), Layer::Play | Layer::Navigate)
+    }
+
+    /// What control `i` shows, as a number: it is drawn again when this changes.
+    fn ctl_sig(&self, i: usize) -> u64 {
+        let (c, ..) = panel_ctls()[i];
+        let cur = i == self.cur && !self.panel_held();
+        let state = match c {
+            PCtl::Pot => (self.master as i64, 0),
+            PCtl::Enc(e) => (self.sent[e as usize] as i64, if (2..=5).contains(&e) { self.turned[e as usize - 2].1.is_some() as i64 } else { 0 }),
+            PCtl::Btn(id) => (self.down[id as usize] as i64, (self.latched >> id & 1) as i64 * 2 + (id == REC && self.rec) as i64),
+            PCtl::Key(k) => (self.down[(KEY0 + k) as usize] as i64, (self.kheld >> k & 1) as i64),
+        };
+        hash_of(&[&cur, &(cur && self.grab), &state])
+    }
+
+    /// Control `i` as it is now.
+    fn draw_ctl(&self, s: &mut Surf, i: usize) {
+        use gfx::{AMBER, BLUE, FG, S16, S20};
+        let (c, x, y, w, h) = panel_ctls()[i];
+        let cur = i == self.cur && !self.panel_held();
+        let (cx, cy) = (x + w / 2, y + h / 2);
+        match c {
+            PCtl::Enc(_) | PCtl::Pot => {
+                let r = w / 2;
+                if cur {
+                    s.aring(cx as f32, cy as f32, r as f32 + 7.0, 4.0, if self.grab { AMBER } else { P_HI }, 255, 0, SCREEN_H as i32);
+                }
+                s.dot(cx as f32, cy as f32, r as f32, [22, 23, 26], 255);
+                s.dot(cx as f32, cy as f32, r as f32 - 5.0, [58, 60, 66], 255);
+                // the pointer: the pot by its value, an encoder by the clicks sent (24 a turn)
+                let a = match c {
+                    PCtl::Pot => (self.master as f32 / 1023.0 - 0.5) * 1.5 * std::f32::consts::PI,
+                    PCtl::Enc(e) => self.sent[e as usize] as f32 * std::f32::consts::PI / 12.0,
+                    _ => 0.0,
+                };
+                let lit = matches!(c, PCtl::Enc(e @ 2..=5) if self.turned[e as usize - 2].1.is_some());
+                let tip = if lit { BLUE } else { FG };
+                for t in 0..((r - 10) / 2) {
+                    let d = (r - 8 - 2 * t) as f32;
+                    s.dot(cx as f32 + d * a.sin(), cy as f32 - d * a.cos(), 2.5, tip, 255);
+                }
+            }
+            PCtl::Btn(id) => {
+                let latched = self.latched & 1 << id != 0;
+                let down = self.down[id as usize] > 0;
+                if cur {
+                    s.rrect(x - 5, y - 5, w + 10, h + 10, 12, P_HI, 255);
+                }
+                let fill = if latched { AMBER } else if down { P_DOWN } else if id == REC && self.rec { [190, 70, 60] } else { P_CAP };
+                s.rrect(x, y, w, h, 9, fill, 255);
+                let ink = if latched || down { [10, 10, 10] } else { P_SILK };
+                let size = if gfx::tw(S20, BUTTONS[id as usize]) <= w - 6 { S20 } else { S16 };
+                let t = BUTTONS[id as usize];
+                s.txt(cx - gfx::tw(size, t) / 2, cy - gfx::line_h(size) / 2, size, ink, t);
+            }
+            PCtl::Key(k) => {
+                let id = KEY0 + k;
+                let latched = self.kheld & 1 << k != 0;
+                let down = self.down[id as usize] > 0;
+                if cur {
+                    s.rrect(x - 4, y - 4, w + 8, h + 8, 14, P_HI, 255);
+                }
+                let fill = if latched { AMBER } else if down { P_DOWN } else { P_KEY };
+                s.rrect(x, y, w, h, 12, fill, 255);
+                if (k + 53) % 12 == 0 {
+                    let ink = if latched || down { [10, 10, 10] } else { P_SILK };
+                    let t = key_name(k);
+                    s.txt(cx - gfx::tw(S16, &t) / 2, y + h - 26, S16, ink, &t);
+                }
+            }
+        }
+    }
+
+    /// The words on the panel: under the left knobs (what is highlighted), under the buttons
+    /// (what the face buttons do with it), and the bottom line.
+    fn panel_texts(&self) -> [Vec<(String, gfx::Rgb)>; 3] {
+        use gfx::{AMBER, BLUE, DIM, FG, GREEN, S16};
+        let (c, ..) = panel_ctls()[self.cur];
+        let held = self.panel_held();
+        let left = if held {
+            vec![(LAYER_NAMES[self.layer() as usize].to_string(), AMBER), ("layer held".into(), DIM)]
+        } else if self.grab {
+            vec![(c.name(), FG), ("grabbed: D-pad turns".into(), AMBER)]
+        } else {
+            vec![(c.name(), FG), (gfx::fit_px(S16, &self.file.firmware, 236), DIM)]
+        };
+        let mut right: Vec<(String, gfx::Rgb)> = if held {
+            vec![("Let go of L2/R2".into(), DIM), ("for the panel".into(), DIM)]
+        } else if c.turns() {
+            vec![("X/Y turn   A grab".into(), DIM), ("D-pad move   B let go".into(), DIM)]
+        } else {
+            vec![("A press   B hold down".into(), DIM), ("D-pad move".into(), DIM)]
+        };
+        let stuck = self.latched.count_ones() + self.kheld.count_ones();
+        if stuck > 0 {
+            right.push((format!("{stuck} held down (tap L2: let go)"), AMBER));
+        }
+        let bottom = vec![(
+            "D-pad move   A press   B hold down   X/Y turn   L1/R1 OCT   L2/R2 layers   MENU menu".to_string(),
+            if self.navigate { BLUE } else { GREEN },
+        )];
+        [left, right, bottom]
+    }
+}
+
+const P_HI: gfx::Rgb = [90, 210, 240];
+const P_DOWN: gfx::Rgb = [120, 200, 150];
+const P_CAP: gfx::Rgb = [66, 69, 75];
+const P_SILK: gfx::Rgb = [200, 198, 190];
+const P_KEY: gfx::Rgb = [104, 84, 88];
+
+/// Where the panel's words go (x, y, w, h): `Controls::panel_texts`.
+const PANEL_TEXT: [(i32, i32, i32, i32); 3] = [(8, 402, 250, 64), (762, 394, 258, 96), (0, 722, 1024, 40)];
+
+fn draw_texts(s: &mut Surf, k: usize, lines: &[(String, gfx::Rgb)]) {
+    use gfx::{S16, S20};
+    let (x, y, w, _) = PANEL_TEXT[k];
+    for (i, (t, c)) in lines.iter().enumerate() {
+        match k {
+            0 => {
+                s.txt(x + 8, y + 6 + i as i32 * 28, S20, *c, t);
+            }
+            1 => {
+                s.txt(x + 6, y + 6 + i as i32 * 26, S16, *c, t);
+            }
+            _ => {
+                s.txt(x + (w - gfx::tw(S16, t)) / 2, y + 8, S16, *c, t);
+            }
+        }
+    }
+}
+
+/// The parts of the panel that never change: the body, the trays, the LCD's bezel, the labels.
+fn panel_base() -> Surf {
+    use gfx::S16;
+    let mut s = Surf::new(SCREEN_W as usize, SCREEN_H as usize);
+    s.clear([40, 42, 46]);
+    let (lx, ly, lw) = PANEL_LCD;
+    let tray = [26, 27, 30];
+    s.rrect(lx - 10, ly - 8, lw as i32 + 20, lw as i32 + 16, 14, [10, 10, 12], 255);
+    s.rrect(8, 316, 248, 80, 14, tray, 255);
+    s.rrect(758, 140, 260, 236, 14, tray, 255);
+    s.rrect(2, 504, 1020, 206, 16, tray, 255);
+    for &(c, x, y, w, _) in panel_ctls() {
+        if c.turns() {
+            let label = match c {
+                PCtl::Enc(e @ 2..=5) => format!("KNOB{}", e - 1),
+                _ => c.name(),
+            };
+            s.txt(x + w / 2 - gfx::tw(S16, &label) / 2, y - 24, S16, P_SILK, &label);
+        }
+    }
+    s
+}
+
+/// The rectangle `r` of `s` as it is in `base`.
+fn restore(s: &mut Surf, base: &Surf, r: (i32, i32, i32, i32)) {
+    let (x0, x1) = (r.0.clamp(0, s.w as i32) as usize, (r.0 + r.2).clamp(0, s.w as i32) as usize);
+    let (y0, y1) = (r.1.clamp(0, s.h as i32) as usize, (r.1 + r.3).clamp(0, s.h as i32) as usize);
+    for row in y0..y1 {
+        let (a, b) = ((row * s.w + x0) * 4, (row * s.w + x1) * 4);
+        s.px[a..b].copy_from_slice(&base.px[a..b]);
     }
 }
 
@@ -5751,6 +6241,8 @@ fn run_live(
         .map_err(|error| error.to_string())?;
     let mut over: Option<(Surf, Texture)> = None;
     let mut full: Option<(Surf, Texture)> = None;
+    // (p6) the panel, over the whole screen with the LCD drawn into it
+    let mut panel: Option<(Surf, Texture)> = None;
     let (mut side_draws, mut side_time) = (0u32, Duration::ZERO);
     let mut actions: Vec<Action> = Vec::new();
     eprintln!(
@@ -5857,8 +6349,22 @@ fn run_live(
                     tex.update(None, &surf.px, SCREEN_W as usize * 4).map_err(|error| error.to_string())?;
                 }
             } else {
-                ctl.draw_side(&mut side);
-                side_tex.update(None, &side.px, SIDE_W as usize * 4).map_err(|error| error.to_string())?;
+                if ctl.panel {
+                    if panel.is_none() {
+                        let surf = Surf::new(SCREEN_W as usize, SCREEN_H as usize);
+                        let tex = creator.create_texture_streaming(PixelFormatEnum::RGBA32, SCREEN_W, SCREEN_H).map_err(|error| error.to_string())?;
+                        panel = Some((surf, tex));
+                    }
+                    if let Some((surf, tex)) = panel.as_mut() {
+                        if let Some((x, y, w, h)) = ctl.draw_panel(surf).filter(|r| r.2 > 0 && r.3 > 0) {
+                            let at = (y as usize * SCREEN_W as usize + x as usize) * 4;
+                            tex.update(Rect::new(x, y, w as u32, h as u32), &surf.px[at..], SCREEN_W as usize * 4).map_err(|error| error.to_string())?;
+                        }
+                    }
+                } else {
+                    ctl.draw_side(&mut side);
+                    side_tex.update(None, &side.px, SIDE_W as usize * 4).map_err(|error| error.to_string())?;
+                }
                 if ctl.overlay {
                     if over.is_none() {
                         let surf = Surf::new(LCD_PX as usize, SCREEN_H as usize);
@@ -5934,8 +6440,18 @@ fn run_live(
             }
             canvas.set_draw_color(Color::BLACK);
             canvas.clear();
+            let (plx, ply, plw) = PANEL_LCD;
             match (&full, &over) {
                 (Some((_, tex)), _) if ctl.screen != Screen::Live => canvas.copy(tex, None, None)?,
+                _ if ctl.panel && panel.is_some() => {
+                    if let Some((_, tex)) = panel.as_ref() {
+                        canvas.copy(tex, None, None)?;
+                    }
+                    match &over {
+                        Some((_, tex)) if ctl.overlay => canvas.copy(tex, None, Rect::new(128, 0, LCD_PX, SCREEN_H))?,
+                        _ => canvas.copy(&display, None, Rect::new(plx, ply, plw, plw))?,
+                    }
+                }
                 (_, Some((_, tex))) if ctl.overlay => {
                     canvas.copy(tex, None, Rect::new(0, 0, LCD_PX, SCREEN_H))?;
                     canvas.copy(&side_tex, None, Rect::new(LCD_PX as i32, 0, SIDE_W, SCREEN_H))?;
@@ -5959,6 +6475,20 @@ fn run_live(
                 let mut shot = Surf::new(SCREEN_W as usize, SCREEN_H as usize);
                 match (&full, &over) {
                     (Some((surf, _)), _) if ctl.screen != Screen::Live => shot.px.copy_from_slice(&surf.px),
+                    _ if ctl.panel && panel.is_some() => {
+                        if let Some((surf, _)) = panel.as_ref() {
+                            shot.px.copy_from_slice(&surf.px);
+                        }
+                        let (plx, ply, plw) = PANEL_LCD;
+                        let n = plw as usize;
+                        for y in 0..n {
+                            for x in 0..n {
+                                let to = ((ply as usize + y) * SCREEN_W as usize + plx as usize + x) * 4;
+                                let from = ((y * LCD as usize / n) * LCD as usize + x * LCD as usize / n) * 4;
+                                shot.px[to..to + 4].copy_from_slice(&pixels[from..from + 4]);
+                            }
+                        }
+                    }
                     _ => {
                         let overlay = over.as_ref().filter(|_| ctl.overlay).map(|o| &o.0);
                         for y in 0..SCREEN_H as usize {
