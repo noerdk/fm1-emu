@@ -23,6 +23,7 @@ pub mod cnt;
 pub mod warm;
 #[cfg(native_jit)]
 mod jit;
+mod pi32v2_exec;
 #[cfg(all(native_jit, target_arch = "aarch64"))]
 mod jit_a64;
 #[cfg(all(native_jit, target_arch = "x86_64"))]
@@ -782,6 +783,35 @@ impl Cpu {
         self.fetch_at(bus, self.pc)
     }
 
+    /// Select the executor before computing pair boundaries or flag liveness.
+    fn predecode(&self, insn: Instruction) -> (Instruction, Pre) {
+        let alu4 = if insn.entry.len == 4 { decode_alu4(insn.raw) } else { None };
+        let bittest = if insn.entry.name.starts_with("if") { decode_bittest(insn.raw, insn.entry.len) } else { None };
+        let route = route_of(&insn, &alu4, &bittest);
+        let syntax = canon_syntax(insn.entry);
+        let mut fast = if route == ROUTE_SYNTAX { fast_of(&insn, syntax) } else { fast_raw(route, &insn, &alu4, &bittest) };
+        if route == ROUTE_SYNTAX && syntax == "R = cnum" {
+            // the core number is fixed per core, and so is this core's cache
+            if let Some(sl) = insn.entry.slots.first() {
+                fast = Some(Fast::MovI { d: (sl.value(insn.raw) as u8) & 15, v: self.core_id });
+            }
+        }
+        // A corpus class can identify the word without an executor for it.
+        // Leave the decoder name, raw routes and micro-ops alone. Cache the
+        // table operands and pair bit only for the remaining 4-byte forms.
+        let fallback = if route == ROUTE_SYNTAX && fast.is_none() && insn.entry.len == 4 {
+            pi32v2_exec::decode(insn.raw, insn.addr).filter(|pi| pi.entry.len == insn.entry.len)
+        } else {
+            None
+        };
+        let (syntax, route, insn) = match fallback {
+            Some(pi) => (canon_syntax(pi.entry), ROUTE_PI, pi),
+            None => (syntax, route, insn),
+        };
+        let pair_head = insn.entry.syntax.trim_end().ends_with('#');
+        (insn, Pre { route, fast, alu4, bittest, pair_head, syntax })
+    }
+
     fn fetch_at<B: Bus>(&mut self, bus: &mut B, pc: u32) -> Result<usize, CoreError> {
         if self.icache.is_empty() {
             self.icache = vec![Line::EMPTY; ICACHE_LINES];
@@ -807,21 +837,11 @@ impl Cpu {
         }
         self.decodes += 1;
         let insn = decode_any(win, pc).map_err(CoreError::Decode)?;
-        let alu4 = if insn.entry.len == 4 { decode_alu4(insn.raw) } else { None };
-        let bittest = if insn.entry.name.starts_with("if") { decode_bittest(insn.raw, insn.entry.len) } else { None };
-        let route = route_of(&insn, &alu4, &bittest);
-        let syntax = canon_syntax(insn.entry);
-        let mut fast = if route == ROUTE_SYNTAX { fast_of(&insn, syntax) } else { fast_raw(route, &insn, &alu4, &bittest) };
-        if route == ROUTE_SYNTAX && syntax == "R = cnum" {
-            // the core number is fixed per core, and so is this core's cache
-            if let Some(sl) = insn.entry.slots.first() {
-                fast = Some(Fast::MovI { d: (sl.value(insn.raw) as u8) & 15, v: self.core_id });
-            }
-        }
+        let (insn, mut pre) = self.predecode(insn);
         // (in RAM too: the block ends come from the following instructions, and RAM blocks are
         // checked against memory before each entry; code that rewrote only an if-block's body
         // in place, keeping its head, would go unnoticed by `step`'s line cache)
-        if route == 14 {
+        if pre.route == 14 {
             if let Some(blk) = decode_if_block(insn.raw) {
                 let next_pc = pc + insn.entry.len as u32;
                 let then_end = self.block_end(bus, next_pc, blk.then_units);
@@ -829,16 +849,15 @@ impl Cpu {
                 let (rk, rv) = rhs_kind(blk.rhs);
                 let (td, ed) = (then_end.wrapping_sub(next_pc), else_end.wrapping_sub(then_end));
                 if td <= 0xffff && ed <= 0xffff {
-                    fast = Some(Fast::IfBlk {
+                    pre.fast = Some(Fast::IfBlk {
                         a: blk.reg as u8, rk, fam: blk.fam as u8, alt: blk.alt,
                         has_else: blk.else_units > 0, rv, then_d: td as u16, else_d: ed as u16,
                     });
                 }
             }
         }
-        let pair_head = insn.entry.syntax.trim_end().ends_with('#');
-        let pre = Pre { route, fast, alu4, bittest, pair_head, syntax };
-        let fast = fast.map(Fast::specialise);
+        let pair_head = pre.pair_head;
+        let fast = pre.fast.map(Fast::specialise);
         // (a predicated block without an else part is a conditional jump: no careful path)
         let flags_live = fast.is_some_and(|f| f.sets_flags()) && flags_read_later(bus, pc + insn.entry.len as u32);
         // (`rep` a micro-op only where its body can run compiled, `run_fast`: not under a
@@ -1183,6 +1202,18 @@ impl Cpu {
                                 // the link: the slot goes to where the code left, not past a skip)
                                 pc = self.finish_inside(entry, end);
                                 if self.pred_skips.is_empty() && bus.irq_pending() {
+                                    self.insn_count += (n - synced) as u64;
+                                    return Ok((n, false));
+                                }
+                            }
+                            // A branch of the prefix that landed on the rep loop's end: `prefix_inside`
+                            // keeps that end out of entry..=end, so the prefix did not fall there,
+                            // and when entry lies in the block so does every instruction of it
+                            // (`finish`'s rule, `rep_own_exit`, with the prefix's entry for the
+                            // branch's address). The careful path then stops if an interrupt is pending.
+                            if inside && self.rep_end != 0 && self.rep_own_exit(entry) {
+                                self.rep_end = 0;
+                                if bus.irq_pending() {
                                     self.insn_count += (n - synced) as u64;
                                     return Ok((n, false));
                                 }
@@ -2148,8 +2179,19 @@ impl Cpu {
     /// cases).
     fn pair_commit(&mut self, pending: Option<([u32; 16], [u32; 16])>) {
         if let Some((new, wrote)) = pending {
+            // A table head records its exact write masks during execution.
+            // If it follows another head, hold both results until the tail,
+            // as pair_hold does after a regular head. The older write wins.
+            let dst = if let Some((held, masks)) = &mut self.pair_pending {
+                for i in 0..16 {
+                    masks[i] |= wrote[i];
+                }
+                held
+            } else {
+                &mut self.regs
+            };
             for i in 0..16 {
-                self.regs[i] = (self.regs[i] & !wrote[i]) | (new[i] & wrote[i]);
+                dst[i] = (dst[i] & !wrote[i]) | (new[i] & wrote[i]);
             }
         }
     }
@@ -2172,13 +2214,14 @@ impl Cpu {
     pub fn flag_audit<B: Bus>(&mut self, bus: &mut B, pc: u32) -> Option<FlagUse> {
         let slot = self.fetch_at(bus, pc).ok()?;
         let (line, x) = (self.icache[slot], self.icache_x[slot]?);
-        let insn = decode_any(x.win, pc).ok()?;
+        let insn = Instruction { addr: pc, raw: x.win, entry: x.entry };
         let sets = line.fast.is_some_and(|f| f.sets_flags());
         let s = x.pre.syntax;
         Some(FlagUse {
             reads: flags_read(insn.entry.syntax),
-            writes: sets || (line.fast.is_none() && writes_psr_flags(s)),
-            all: writes_psr_flags(s),
+            writes: sets || (line.fast.is_none() && writes_psr_flags(s))
+                || (x.pre.route == ROUTE_PI && pi32v2_exec::writes_flags(&insn)),
+            all: writes_psr_flags(s) || (x.pre.route == ROUTE_PI && pi32v2_exec::writes_all(&insn)),
             dropped: sets && !line.careful && line.fast.is_some_and(jit_drops_flags),
             psr_push: s.starts_with("[--sp] = {psr"),
             psr_pop: s.starts_with("{psr") && s.ends_with("= [sp++]"),
@@ -2467,7 +2510,8 @@ impl Cpu {
         let pending = self.pair_pending.take();
         let res = self.execute(bus, &insn, &x.pre, next_pc);
         self.pair_commit(pending);
-        if is_pair_head && res.is_ok() {
+        // The fallback already recorded exact writes, including unchanged halves.
+        if is_pair_head && x.pre.route != ROUTE_PI && res.is_ok() {
             let part = head_part(x.pre.syntax);
             let dest = head_dest(&insn, &x.pre);
             self.pair_hold(before, l.fast, part, dest);
@@ -3553,6 +3597,9 @@ impl Cpu {
                 }
                 return Ok(Some(None));
             }
+            // LLVM's trap starts with 23 00. An FM-1 reports vector 1, EMU_MSG bit 1
+            // (pi32v2-isa hw/fm1-2026-10-24-app2). Only this encoding was measured.
+            "btbclr" if insn.raw as u16 == 0x0023 => return Ok(bus.illegal(self.core_id).then_some(None)),
             "ssync" | "btbclr" | "iflush [R]" | "flush [R]" | "flushinv [R]" => return Ok(Some(None)),
             // the carry, psr bit 1 (pi32v2-isa cc.set: only C changes)
             "cc = #i" => { self.flags = (self.flags & !F_C) | if v(self, 0)? != 0 { F_C } else { 0 }; return Ok(Some(None)); }
@@ -3898,6 +3945,13 @@ impl Cpu {
             let hi = code_word(bus, pc + 4) as u64;
             let Ok(insn) = decode_any((hi << 32) | lo, pc) else { return pc };
             pc += insn.entry.len as u32;
+            // A fitted comparison class can cover both an e5 word and its
+            // f5 parallel head without a trailing # in the corpus syntax.
+            let insn = if insn.entry.len == 4 && insn.raw & 0xf000 == 0xf000 {
+                self.predecode(insn).0
+            } else {
+                insn
+            };
             if insn.entry.syntax.trim_end().ends_with('#') {
                 // a dual-issue pair (`x #` + the next instruction) is one unit
                 // (memset at 0x02042f0e: `{ r2 -= 1 #; b[r3++=1] = r1; goto }` = 2 units)
@@ -4396,6 +4450,7 @@ impl Cpu {
                 }
             }
 
+            ROUTE_PI => pi32v2_exec::run(self, bus, insn, pre.pair_head),
             ROUTE_FPU => {
                 let (op, d, a, b) = decode_fpu(insn.raw);
                 let (x, y) = (self.regs[a as usize], self.regs[b as usize]);
@@ -4787,7 +4842,18 @@ impl Cpu {
             // goto from inside it back out of it (`pred_left_back`)
             self.pred_skips.retain(|&(te, _, ts)| pc <= te && !(back && ts <= at && at < te && pred_left_back(pc, ts, next_pc, rets)));
         }
-        if self.rep_end != 0 && jumped.is_none() && self.pc == self.rep_end {
+        // A branch from inside a rep block to its own end (`rep N k { ...; goto 0 }`) leaves the
+        // rep outright: no further iterations. The JieLi compiler-rt atomics are exactly this
+        // shape, `rep 8 2 { r3 = icfg; cli; goto 0 }; ...; icfg = r3` -- the rep only makes
+        // "save icfg, then disable" uninterruptible. Previously such a branch skipped the rep
+        // bookkeeping entirely, leaving rep_end stuck non-zero, and irq_ready() (which requires
+        // rep_end == 0) never let an interrupt through again. Merely counting it as one finished
+        // iteration is not enough either: the second pass would re-read icfg *after* the cli,
+        // and the closing `icfg = r3` would leave interrupts off after every atomic call. A jump
+        // from *outside* the block that happens to land on rep_end is still not the rep's doing.
+        if jumped.is_some() && self.rep_own_exit(at) {
+            self.rep_end = 0;
+        } else if self.rep_end != 0 && jumped.is_none() && self.pc == self.rep_end {
             // fell off the end of a rep block: count down, loop or finish
             let remaining = match self.rep_reg {
                 Some(r) => {
@@ -4805,6 +4871,15 @@ impl Cpu {
                 self.rep_end = 0;
             }
         }
+    }
+
+    /// Has the branch just taken from `at` (pc: where it went) left the rep loop in progress?
+    /// Only a branch from inside the block whose target is the block's own end (`finish`'s
+    /// comment says why). `finish` and, after a compiled prefix inside a rep loop, `run_fast`
+    /// both ask this, so the interpreter and the native JIT keep the one rule.
+    #[inline]
+    fn rep_own_exit(&self, at: u32) -> bool {
+        self.rep_end != 0 && self.pc == self.rep_end && self.rep_start <= at && at < self.rep_end
     }
 }
 
@@ -4987,7 +5062,9 @@ fn decode_any(win: u64, pc: u32) -> Result<fm1_isa::Instruction, fm1_isa::Decode
         Err(_) if matches!(win & 0xffff, 0xe1c4 | 0xf1c4) && win & 0x0e00_0000 == 0 => {
             raw(if win & 0xffff == 0xf1c4 { &ROT_PAIR_CRAW } else { &ROT_CRAW })
         }
-        Err(e) => Err(e),
+        // Preserve every corpus class and raw fallback, including unsupported
+        // classes. Only a genuine decode miss reaches the secondary table.
+        Err(e) => pi32v2_exec::decode(win, pc).ok_or(e),
     }
 }
 
@@ -5607,7 +5684,7 @@ fn decode_alu4(raw: u64) -> Option<Alu4> {
             })
         }
         // `6e e8`: `[R+#i] <<= R` / `>>= R` / `>>>= R`, the register twin of `6c e8` (op bits
-        // 16-17 as there: 0 <<, 2 >>, 3 >>>; 1 is the vendor's saturating `<<<=`, not taken).
+        // 16-17 as there: 0 <<, 2 >>, 3 >>>; 1 goes to rmw.shl3.r in pi32v2_exec).
         // No corpus had one; BB1 2.1.1's `6e e8 0a 01` [r0+8] >>= r1 halted the emulator. The
         // layout checked on 64 encodings against the vendor objdump (`6f e8` is unknown to it).
         0xe8 if matches!(b0, 0x64 | 0x68 | 0x6e) => {
@@ -5615,6 +5692,7 @@ fn decode_alu4(raw: u64) -> Option<Alu4> {
                 (0x64, 0) => Op::Or,
                 (0x64, 1) => Op::Xor,
                 (0x64, 2) => Op::And,
+                (0x64, 3) => Op::AndNot,
                 (0x68, 0) => Op::Add,
                 (0x68, 2) => Op::Sub,
                 (0x6e, 0) => Op::Shl,
@@ -5985,6 +6063,39 @@ mod tests {
         assert_eq!(cpu.pc, 4); // 2 + 2
     }
 
+    /// `rep 8 2 { nop; nop; nop; goto 0 }` (`30 81` + `00 00` x3 + `04 80`, bytes lifted from a
+    /// real build's disassembly): the block's own branch to its end leaves the rep after one
+    /// pass, and rep_end is cleared (stuck non-zero, irq_ready() would never pass again).
+    #[test]
+    fn a_rep_blocks_own_branch_to_its_end_finishes_the_rep() {
+        let code = [0x30u8, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x80];
+        let mut ram = FlatRam::new(code.to_vec());
+        let mut cpu = Cpu::new(0);
+        for _ in 0..5 {
+            cpu.step(&mut ram).unwrap();
+        }
+        assert_eq!(cpu.pc, 10, "the block's own goto leaves the rep after one pass (3 nops + the branch)");
+        assert_eq!(cpu.rep_end, 0, "stuck non-zero: irq_ready() would never pass again");
+    }
+
+    /// compiler-rt's `__sync_fetch_and_or_4` prologue, bytes as linked into a pi32v2 build:
+    /// `rep 8 2 { r3 = icfg; cli; goto 0 }`. r3 must hold icfg as it was *before* the cli
+    /// (global enable, bit 9, set), or the function's closing `icfg = r3` leaves interrupts off.
+    #[test]
+    fn an_atomic_prologue_saves_icfg_before_its_cli() {
+        let code = [0x30u8, 0x81, 0x64, 0xe0, 0x00, 0x3b, 0x60, 0x00, 0x04, 0x80];
+        let mut ram = FlatRam::new(code.to_vec());
+        let mut cpu = Cpu::new(0);
+        cpu.ie = true;
+        for _ in 0..4 {
+            cpu.step(&mut ram).unwrap();
+        }
+        assert_eq!(cpu.pc, 10);
+        assert_eq!(cpu.rep_end, 0);
+        assert!(!cpu.ie, "the cli ran");
+        assert_ne!(cpu.regs[3] & 0x200, 0, "r3 saved icfg with the global enable still set");
+    }
+
     #[test]
     fn mov_imm_l2_loads_algebra() {
         // `40 2a` = r0 = 10 (per corpus)
@@ -6019,6 +6130,39 @@ mod tests {
         assert_eq!(cpu.rets, 6);
         assert_eq!(cpu.pc, (6i64 + (-4171104i64)) as u32);
     }
+    #[test]
+    fn corpus_fallback_preserves_existing_executors() {
+        let mut cpu = Cpu::new(0);
+        let mut ram = FlatRam::new(vec![0; 0x1000]);
+        for e in fm1_isa::ISA {
+            if e.len != 4 { continue; }
+            for &word in e.samples {
+                let Ok(insn) = decode_any(word, 0) else { continue };
+                if insn.entry.name.starts_with("pi:") { continue; }
+                let (_, pre) = cpu.predecode(insn.clone());
+                if pre.route != ROUTE_PI { continue; }
+                // A new syntax executor should take precedence over a table handler.
+                assert!(matches!(cpu.exec_syntax(&mut ram, &insn, 4), Ok(None)),
+                    "existing executor for {word:x} {}", insn.entry.name);
+            }
+        }
+    }
+
+    #[test]
+    fn corpus_comparison_head_counts_as_one_unit_with_its_load() {
+        let mut cpu = Cpu::new(0);
+        let mut ram = FlatRam::new(vec![0; 0x100]);
+        // r_mov_any_r_lt_r_v omits the # on this corpus word.
+        ram.write32(0, 0x4143_f53b);
+        ram.write16(4, 0x6230);
+        assert_eq!(cpu.block_end(&mut ram, 0, 1), 6);
+        cpu.step(&mut ram).unwrap();
+        assert!(cpu.pair_pending.is_some());
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.pc, 6);
+        assert!(cpu.pair_pending.is_none());
+    }
+
     #[test]
     fn unsupported_class_halts() {
         // `a0 00` = swi 0 — no semantics yet; must halt, not nop-slide
@@ -6075,6 +6219,21 @@ mod tests {
         match cpu.step(&mut ram) {
             Err(CoreError::Unsupported { name, .. }) => assert_eq!(name, "iff_pair_eq_ill"),
             other => panic!("expected Unsupported, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn btbclr_only_traps_on_the_measured_encoding() {
+        // The class has three variable bits. Keep the other seven as they were.
+        let mut cpu = Cpu::new(0);
+        let mut ram = FlatRam::new(vec![0x23, 0x00, 0xf7, 0x9f]); // LLVM trap, including its goto
+        assert!(matches!(cpu.step(&mut ram), Err(CoreError::Unsupported { name: "btbclr", .. })));
+        assert_eq!(cpu.pc, 0);
+        for bits in 1..8 {
+            ram.write16(0, 0x23 | (bits << 2));
+            cpu.pc = 0;
+            cpu.step(&mut ram).unwrap();
+            assert_eq!(cpu.pc, 2);
         }
     }
 
@@ -6189,7 +6348,7 @@ mod tests {
     #[test]
     fn mem_shift_by_register() {
         // `6e e8 0a 01` [r0+8] >>= r1 (BB1 2.1.1's, the first seen) ; `6e e8 00 05` [r0+0] <<= r5 ;
-        // `6e e8 0f 71` [r7+12] >>>= r1 ; `6e e8 01 01` [r0+0] <<<= r1 is not decoded
+        // `6e e8 0f 71` [r7+12] >>>= r1 ; `6e e8 01 01` [r0+0] <<<= r1 uses the table
         let mut mem = vec![0u8; 0x100];
         mem[..12].copy_from_slice(&[0x6e, 0xe8, 0x0a, 0x01, 0x6e, 0xe8, 0x00, 0x05, 0x6e, 0xe8, 0x0f, 0x71]);
         mem[0x40..0x44].copy_from_slice(&0x0000_0081u32.to_le_bytes());
@@ -6210,7 +6369,20 @@ mod tests {
         cpu.step(&mut ram).unwrap();
         assert_eq!(ram.read32(0x5c), 0xffff_fff0, "[r7+12] >>>= r1: arithmetic");
         assert_eq!(cpu.pc, 12);
-        assert!(decode_alu4(0x0101_e86e).is_none(), "the saturating <<<= is not taken");
+        assert!(decode_alu4(0x0101_e86e).is_none());
+        assert_eq!(decode_info(0x0101_e86e, 0), Some((4, "pi:rmw.shl3.r")));
+    }
+
+    #[test]
+    fn mem_and_not_uses_a_micro_op_for_every_offset() {
+        for words in -32i32..32 {
+            let win = 0x1803_e864 | ((words as u64 & 63) << 18);
+            let insn = decode_any(win, 0).unwrap();
+            let alu = decode_alu4(win);
+            let route = route_of(&insn, &alu, &None);
+            assert!(matches!(fast_raw(route, &insn, &alu, &None),
+                Some(Fast::MemA4 { b: 1, off, op: Op::AndNot, rk: 0, rv: 8 }) if off == 4 * words));
+        }
     }
 
     #[test]
@@ -7215,9 +7387,18 @@ mod tests {
         assert_eq!(run_regs(&[0xde, 0xe1, 0x6d, 0x39], &[(7, 0x8000_0000), (6, 0)]).regs[3], i32::MIN as u32);
         // `de e1 01 02` r0 = r1_r0 >> 33 (u)
         assert_eq!(run_regs(&[0xde, 0xe1, 0x01, 0x02], &[(1, 0xffff_fffe), (0, 5)]).regs[0], 0x7fff_ffff);
-        // `d4 f1 05 eb` r15_r14 <c>= #i (a carry rotate, bit 27) is not the plain pair rotate: it halts
-        let mut ram = FlatRam::new([0xd4, 0xf1, 0x05, 0xeb].iter().copied().chain([0; 0x3ffc]).collect());
-        assert!(Cpu::new(0).step(&mut ram).is_err());
+        // `d4 f1 05 eb` r15_r14 <c>= 53 #. The carry enters bit 11,
+        // bit 52 becomes carry and the pair is held until the following load.
+        let mut ram = FlatRam::new(vec![0; 0x100]);
+        ram.write32(0, 0xeb05_f1d4);
+        ram.write16(4, 0x6230); // r0 = [r3+8]
+        let mut cpu = Cpu::new(0);
+        cpu.regs[15] = 3 << 20;
+        cpu.flags = F_C | F_Z;
+        cpu.step(&mut ram).unwrap();
+        assert!(cpu.pair_pending.is_some());
+        cpu.step(&mut ram).unwrap();
+        assert_eq!((cpu.regs[15], cpu.regs[14], cpu.flags), (0, 0x801, F_C | F_Z));
         // `39 e4 20 13` r1 = r2 + r3 (ssat), `39 e4 28 13` r1 = r2 - r3 (ssat)
         assert_eq!(run_regs(&[0x39, 0xe4, 0x20, 0x13], &[(2, 0x7fff_fff0), (3, 0x100)]).regs[1], 0x7fff_ffff);
         assert_eq!(run_regs(&[0x39, 0xe4, 0x20, 0x13], &[(2, 5), (3, -7i32 as u32)]).regs[1], -2i32 as u32);
@@ -8005,6 +8186,27 @@ mod tests {
     }
 
     #[test]
+    fn strict_float_mac_costs_the_multiply_and_the_add_or_subtract() {
+        let mut cpu = Cpu::new(0);
+        let mut ram = FlatRam::new(vec![0; 8]);
+        let mut ticks = |word| {
+            ram.write32(0, word);
+            let slot = cpu.fetch(&mut ram).unwrap();
+            let line = cpu.icache[slot];
+            op_cost8(&line.fast.unwrap(), line.len, false, false)
+        };
+        // r1 = r1 * r2 (f), then r0 = r0 +/- r1 (f). Compare the arithmetic
+        // alone: a parallel load or store is charged separately.
+        let mul = ticks(0x1212_e53f);
+        let add = ticks(0x0100_e53f);
+        let sub = ticks(0x0101_e53f);
+        for head in [0xe53f, 0xf53f] {
+            assert_eq!(ticks(0x0217_0000 | head), mul + add); // r0 += r1 * r2 (f)
+            assert_eq!(ticks(0x0218_0000 | head), mul + sub); // r0 -= r1 * r2 (f)
+        }
+    }
+
+    #[test]
     fn strict_costs_of_a_swapped_pair_match_step() {
         // `cost_model`: a pair the block builder swaps (`Fast::Swap`) costs what its two
         // instructions cost stepped one at a time (once the head's class times two, or `_ => 5`)
@@ -8075,10 +8277,10 @@ mod tests {
     impl Bus for Clocked {
         fn read8(&mut self, a: u32) -> u8 { self.r8(a) }
         fn read16(&mut self, a: u32) -> u16 { let a = a & !1; u16::from_le_bytes([self.r8(a), self.r8(a + 1)]) }
-        fn read32(&mut self, a: u32) -> u32 { u32::from_le_bytes([self.r8(a), self.r8(a + 1), self.r8(a + 2), self.r8(a + 3)]) }
+        fn read32(&mut self, a: u32) -> u32 { u32::from_le_bytes(std::array::from_fn(|i| self.r8(a.wrapping_add(i as u32)))) }
         fn write8(&mut self, a: u32, v: u8) { self.w8(a, v) }
-        fn write16(&mut self, a: u32, v: u16) { for (i, b) in v.to_le_bytes().into_iter().enumerate() { self.w8(a + i as u32, b) } }
-        fn write32(&mut self, a: u32, v: u32) { for (i, b) in v.to_le_bytes().into_iter().enumerate() { self.w8(a + i as u32, b) } }
+        fn write16(&mut self, a: u32, v: u16) { for (i, b) in v.to_le_bytes().into_iter().enumerate() { self.w8(a.wrapping_add(i as u32), b) } }
+        fn write32(&mut self, a: u32, v: u32) { for (i, b) in v.to_le_bytes().into_iter().enumerate() { self.w8(a.wrapping_add(i as u32), b) } }
         fn tick(&mut self) -> bool { self.cycles += 1; self.cycles >= self.next_due }
         fn irq_pending(&self) -> bool { self.irq }
         fn tick_room(&self) -> u64 { self.next_due.saturating_sub(self.cycles + 1) }
@@ -8143,6 +8345,17 @@ mod tests {
         xip
     }
 
+    /// `clocked_loop(false)` with a forward branch in the middle of the loop: at 6
+    /// `60 ff 01 00 01 00` if ((r0 & 0x1) == 0) goto +2, over the nop at 0xc to the one at 0xe
+    /// (taken every other round, as r0 counts). Its target can be where a rep loop ends, reached
+    /// by a jump from inside the loop and not by falling there (`Cpu::rep_own_exit`).
+    #[cfg(native_jit)]
+    fn clocked_loop_forward() -> Vec<u8> {
+        let mut xip = clocked_loop(false);
+        xip[6..12].copy_from_slice(&[0x60, 0xff, 0x01, 0x00, 0x01, 0x00]);
+        xip
+    }
+
     /// (irq pending from the start, the store's target: RAM or a peripheral, the peripheral
     /// makes the next tick due)
     #[cfg(native_jit)]
@@ -8182,7 +8395,9 @@ mod tests {
     #[cfg(native_jit)]
     #[test]
     fn compiled_prefixes_inside_constructs_match_the_careful_path() {
-        let xip = clocked_loop(true);
+        // (the loop with its backward goto; and with a forward branch too, which can land where a
+        // rep loop ends)
+        let programs = [clocked_loop(true), clocked_loop_forward()];
         let before = |cpu: &mut Cpu, round: u32, x: u64| {
             if cpu.pair_pending.is_none() && round % 7 == 0 {
                 cpu.regs[0] = round & 0x3ff;
@@ -8206,18 +8421,60 @@ mod tests {
                 (cpu.rep_start, cpu.rep_end, cpu.rep_reg, cpu.rep_count) = (cpu.pc, at(x >> 8), None, 1 + (x >> 24) as u32 % 4);
             }
         };
-        for setup in CLOCKED_SETUPS {
-            let mut inside = 0;
-            for seed in 1..=12u64 {
-                let (want, got) = (drive_clocked(&xip, false, setup, seed, &before), drive_clocked(&xip, true, setup, seed, &before));
-                inside += got.5;
-                for (i, (w, g)) in want.0.iter().zip(&got.0).enumerate() {
-                    assert_eq!(w, g, "call {i} ({setup:?}, seed {seed})");
+        for (p, xip) in programs.iter().enumerate() {
+            for setup in CLOCKED_SETUPS {
+                let mut inside = 0;
+                for seed in 1..=12u64 {
+                    let (want, got) = (drive_clocked(xip, false, setup, seed, &before), drive_clocked(xip, true, setup, seed, &before));
+                    inside += got.5;
+                    for (i, (w, g)) in want.0.iter().zip(&got.0).enumerate() {
+                        assert_eq!(w, g, "call {i} (program {p}, {setup:?}, seed {seed})");
+                    }
+                    assert_eq!((want.1, &want.2, want.3), (got.1, &got.2, got.3), "program {p}, {setup:?}, seed {seed}");
                 }
-                assert_eq!((want.1, &want.2, want.3), (got.1, &got.2, got.3));
+                assert!(inside > 5000, "compiled code ran {inside} instructions inside (program {p}, {setup:?})");
             }
-            assert!(inside > 5000, "compiled code ran {inside} instructions inside ({setup:?})");
         }
+    }
+
+    /// A rep loop whose body branches to the loop's end from its middle, through `run_fast` with
+    /// the native JIT on: `30 81` rep 8 2 { `60 ff 01 00 01 00` if ((r0 & 0x1) == 0) goto +2
+    /// (the loop's end); `80 07` r0 += 1 }; `80 07` r0 += 1; `ff ea f8 ff` goto the rep. The compiled
+    /// prefix of the branch ends before the loop's end (`prefix_inside` lets it run) and its
+    /// taken branch leaves the loop as `finish` leaves it (`rep_own_exit`): no rep loop in
+    /// progress when the rep comes round again, and the same state as `step` alone.
+    #[cfg(native_jit)]
+    #[test]
+    fn a_compiled_branch_to_a_rep_loops_end_leaves_the_loop() {
+        let mut xip = vec![0u8; 0x100];
+        xip[..16].copy_from_slice(&[0x30, 0x81, 0x60, 0xff, 0x01, 0x00, 0x01, 0x00, 0x80, 0x07, 0x80, 0x07, 0xff, 0xea, 0xf8, 0xff]);
+        let run = |jit: bool| {
+            let mut bus = Clocked { ram: vec![0; 0x1000], xip: xip.clone(), cycles: 0, next_due: u64::MAX, irq: false, due_on_mmio: false, writes: 0 };
+            let mut cpu = Cpu::new(0x0200_0000);
+            (cpu.jit_on, cpu.profile) = (jit, true);
+            let mut inside = 0;
+            for lap in 0..200 {
+                assert_eq!(cpu.pc, 0x0200_0000, "lap {lap}");
+                assert_eq!(cpu.rep_end, 0, "lap {lap}: the rep loop before is still in progress");
+                // the rep, then the rest of the lap: the body once or twice, the add, the goto
+                cpu.step(&mut bus).unwrap();
+                while cpu.pc != 0x0200_0000 {
+                    let (rep, compiled) = (cpu.rep_end != 0, cpu.jit_insns);
+                    if cpu.run_fast(&mut bus, 8).unwrap().0 == 0 {
+                        cpu.step(&mut bus).unwrap();
+                    }
+                    if rep {
+                        inside += cpu.jit_insns - compiled;
+                    }
+                }
+            }
+            (cpu.regs, cpu.insn_count, inside)
+        };
+        let (want, got) = (run(false), run(true));
+        // (r0: even, the branch leaves at once; odd, the body runs on, the count goes round)
+        assert_eq!(want.0[0], 399);
+        assert!(got.2 > 100, "compiled code ran {} instructions inside the rep loop", got.2);
+        assert_eq!((want.0, want.1), (got.0, got.1));
     }
 
     /// A core whose JIT the host refused (`Cpu::jit_refused`) asks for no other and runs
@@ -8394,10 +8651,10 @@ fn reads_psr_flags(i: &Instruction) -> bool {
     flags_read(i.entry.syntax) != 0
 }
 
-/// The psr flags an instruction of this form reads: a carry add or subtract C, `ifeq` / `ifne` Z, a
+/// The psr flags an instruction of this form reads: a carry add, subtract or rotate C, `ifeq` / `ifne` Z, a
 /// psr read or push all four; 0: none.
 fn flags_read(s: &str) -> u32 {
-    if s.contains("+ c") || s.contains("- !c") {
+    if s.contains("+ c") || s.contains("- !c") || s.contains("<c>") {
         F_C
     } else if s.starts_with("ifeq") || s.starts_with("ifne") {
         F_Z
@@ -8846,6 +9103,7 @@ pub struct LineX {
 fn route_of(insn: &Instruction, alu4: &Option<Alu4>, bittest: &Option<BitTest>) -> u16 {
     let name = insn.entry.name;
     match name {
+            _ if name.starts_with("pi:") => ROUTE_PI,
             // `[++R=R]` / `[R++=R]`, the table's classes too (one executed `h[r9++=r0] = r0.h`
             // as an immediate increment); before route 19, whose `++=` test would take it so
             _ if insn.entry.len == 4 && idx_inc(insn.raw).is_some() => 32,
@@ -8894,9 +9152,8 @@ fn route_of(insn: &Instruction, alu4: &Option<Alu4>, bittest: &Option<BitTest>) 
             _ if insn.entry.len == 4 && matches!((insn.raw >> 8) & 0xff, 0xe1 | 0xf1)
                 && matches!(insn.raw & 0xff, 0xd0 | 0xd8 | 0xf8 | 0xfc | 0xfe | 0xf6)
                 && insn.entry.syntax.starts_with('r') && has(insn.entry.syntax, "_r") => 21,
-            // the 64-bit pair forms `d4` / `dc` / `de` / `df` only as `pre_table_raw` vets them: the
-            // table's entries on those bytes include the carry rotates (`r15_r14 <c>= #i`, bit 27),
-            // which stay unsupported
+            // Only the plain pair forms vetted by pre_table_raw belong here.
+            // Carry rotates share these bytes but have a different flag input.
             "pair_op_raw" => 21,
             _ if (insn.entry.len == 4 && (insn.raw & 0xffff) == 0xe070) || (insn.raw & 0xffff) == 0xf070 => 22,
             "testset_b_r" | "testset_r" => 23,
@@ -8971,6 +9228,7 @@ fn sreg_list_mask(list: &str) -> Option<u16> {
 /// The route of the generic, syntax-keyed executor (`exec_syntax`).
 const ROUTE_SYNTAX: u16 = 30;
 const ROUTE_FPU: u16 = 31;
+const ROUTE_PI: u16 = 42;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Base { Reg(u8), Sp }
@@ -9000,6 +9258,7 @@ impl Cond {
 /// multiply(-accumulate) ~3.2. `taken`: it left its fall-through; `back`: to a lower address. Not in
 /// it: XIP's cache (fm1_soc's `XipCache`) and load-use stalls.
 fn op_cost8(f: &Fast, len: u8, taken: bool, back: bool) -> u32 {
+    const FP_ARITH: u32 = 11;
     let br = if back { 38 } else { 52 };
     let mask = |m: u16| m.count_ones();
     let range = |n: u8| (n as u32).saturating_sub(3);       // {rN-r4}: N - 3 registers
@@ -9025,7 +9284,10 @@ fn op_cost8(f: &Fast, len: u8, taken: bool, back: bool) -> u32 {
         Fast::Goto { .. } | Fast::GotoR { .. } | Fast::Tb { .. } => if back { 38 } else { 42 },
         Fast::BrI { .. } | Fast::BrR { .. } | Fast::BrIEq { .. } | Fast::BrINe { .. } | Fast::BitBr { .. }
         | Fast::DecBr { .. } => if taken { br } else { 7 },
-        Fast::FOp { op: 0..=2, .. } => 11,
+        Fast::FOp { op: 0..=2, .. } => FP_ARITH,
+        // On AC791N, madd.f / msub.f take as long as mul.f then add.f / sub.f
+        // (pi32v2-isa hw/smk37-2026-12-10-fp-pairs). Keep the FM-1 clock scale.
+        Fast::FOp { op: 7 | 8, .. } => 2 * FP_ARITH,
         Fast::FOp { op: 3, .. } => 21,
         Fast::FOp { .. } => 9,
         // the 64-bit products and multiply-accumulates (`f8 e1` rP = rA * rB, `fc e1` +=, `fe e1` -=)
@@ -10008,6 +10270,7 @@ fn fast_of(insn: &Instruction, s: &'static str) -> Option<Fast> {
         "ssp = sp" => return Some(Fast::SpMove { k: 3 }),
         "R = R + R + c" => return Some(Fast::AddC { d: r(0)?, a: r(1)?, b: r(2)?, sub: false }),
         "R = R - R - !c" => return Some(Fast::AddC { d: r(0)?, a: r(1)?, b: r(2)?, sub: true }),
+        "btbclr" if insn.raw as u16 == 0x0023 => return None, // exec_syntax raises the exception
         "ssync" | "btbclr" | "iflush [R]" | "flush [R]" | "flushinv [R]" => return Some(Fast::Nop),
         "[R+#i] &= ~R" => return Some(Fast::MemA4 { b: r(0)?, off: v(1)? as i32, op: Op::AndNot, rk: 0, rv: r(2)? as u32 }),
         _ if s.starts_with("[--sp] = {") => {
